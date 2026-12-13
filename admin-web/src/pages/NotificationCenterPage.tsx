@@ -7,6 +7,7 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
 } from '../api/notifications'
+import { AdminConfirmDialog } from '../components/AdminConfirmDialog'
 import { AdminErrorBanner } from '../components/AdminAlert'
 import { AdminFeatureHeader } from '../components/AdminFeatureHeader'
 import { FEATURE_HEADERS } from '../lib/featureHeaders'
@@ -55,10 +56,12 @@ export function NotificationCenterPage() {
   const { showToast } = useToast()
   const [items, setItems] = useState<AdminNotification[]>([])
   const [showAnnouncement, setShowAnnouncement] = useState(false)
+  const [confirmClearRead, setConfirmClearRead] = useState(false)
   const [chip, setChip] = useState<NotificationFilterChip>('unread')
   const [search, setSearch] = useState(() => searchParams.get('q') ?? '')
   const [loading, setLoading] = useState(true)
-  const [busy, setBusy] = useState(false)
+  const [markAllBusy, setMarkAllBusy] = useState(false)
+  const [clearBusy, setClearBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
@@ -66,7 +69,11 @@ export function NotificationCenterPage() {
     setError(null)
     try {
       const raw = await fetchNotifications()
-      setItems(raw.map(parseNotification).sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)))
+      setItems(
+        raw
+          .map(parseNotification)
+          .sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)),
+      )
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load notifications')
     } finally {
@@ -117,8 +124,10 @@ export function NotificationCenterPage() {
   }, [items])
 
   const unread = items.filter((n) => n.unread).length
+  const readCount = items.filter((n) => !n.unread).length
   const highPriority = items.filter((n) => n.priority === 'high').length
   const todayCount = items.filter((n) => timelineGroup(n.createdAt) === 'today').length
+  const actionBusy = markAllBusy || clearBusy
 
   async function handleOpen(n: AdminNotification) {
     if (n.unread && n.id > 0) {
@@ -134,24 +143,33 @@ export function NotificationCenterPage() {
   }
 
   async function handleMarkAllRead() {
-    setBusy(true)
+    if (markAllBusy || unread === 0) return
+    setMarkAllBusy(true)
     try {
       await markAllNotificationsRead()
       setItems((prev) => prev.map((n) => ({ ...n, unread: false })))
       emitNotificationsChanged()
+      showToast('All notifications marked as read', 'success')
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Could not mark notifications as read', 'error')
     } finally {
-      setBusy(false)
+      setMarkAllBusy(false)
     }
   }
 
-  async function handleClearRead() {
-    setBusy(true)
+  async function handleConfirmClearRead() {
+    if (clearBusy || readCount === 0) return
+    setClearBusy(true)
     try {
       await clearReadNotifications()
       setItems((prev) => prev.filter((n) => n.unread))
       emitNotificationsChanged()
+      setConfirmClearRead(false)
+      showToast('Cleared read notifications from inbox', 'success')
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Could not clear read notifications', 'error')
     } finally {
-      setBusy(false)
+      setClearBusy(false)
     }
   }
 
@@ -177,9 +195,7 @@ export function NotificationCenterPage() {
         }
       />
 
-      {error && (
-        <AdminErrorBanner>{error}</AdminErrorBanner>
-      )}
+      {error && <AdminErrorBanner>{error}</AdminErrorBanner>}
 
       <div className="flex flex-wrap gap-2">
         {FILTER_CHIPS.map((f) => (
@@ -200,49 +216,49 @@ export function NotificationCenterPage() {
       </div>
 
       <div className="flex flex-col gap-2 rounded-[var(--card-radius)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3 md:p-4">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-          <div className="relative min-w-0 flex-1">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]" />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => updateNotificationSearch(e.target.value)}
-              placeholder="Search notifications…"
-              className="admin-input w-full rounded-xl py-2 pl-9 pr-3 text-sm"
-              aria-label="Search notifications"
-            />
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={busy || unread === 0}
-              onClick={handleMarkAllRead}
-              className={`${pageToolbarBtnClass} disabled:opacity-50`}
-            >
-              {busy ? <Loader2 size={16} className="animate-spin" /> : <CheckCheck size={16} />}
-              Mark all read
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleClearRead}
-              className={`${pageToolbarBtnClass} disabled:opacity-50`}
-            >
-              <Trash2 size={16} />
-              Clear read
-            </button>
-          </div>
+        <div className="relative min-w-0 flex-1">
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => updateNotificationSearch(e.target.value)}
+            placeholder="Search notifications…"
+            className="admin-input w-full rounded-xl py-2 pl-9 pr-3 text-sm"
+            aria-label="Search notifications"
+          />
         </div>
         <p className="text-xs text-[var(--color-text-muted)]">
           {items.length} total · {unread} unread · {highPriority} high priority · {todayCount} today
         </p>
       </div>
 
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-bold text-[var(--color-text-primary)]">Inbox</h2>
-        <span className="rounded-full bg-[var(--color-surface-muted)] px-2 py-0.5 text-[10px] font-bold text-[var(--color-text-secondary)]">
-          {filtered.length} alert{filtered.length === 1 ? '' : 's'}
-        </span>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-bold text-[var(--color-text-primary)]">Inbox</h2>
+          <span className="rounded-full bg-[var(--color-surface-muted)] px-2 py-0.5 text-[10px] font-bold text-[var(--color-text-secondary)]">
+            {filtered.length} alert{filtered.length === 1 ? '' : 's'}
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={actionBusy || unread === 0}
+            onClick={() => void handleMarkAllRead()}
+            className={`${pageToolbarBtnClass} disabled:opacity-50`}
+          >
+            {markAllBusy ? <Loader2 size={16} className="animate-spin" /> : <CheckCheck size={16} />}
+            Mark All as Read
+          </button>
+          <button
+            type="button"
+            disabled={actionBusy || readCount === 0}
+            onClick={() => setConfirmClearRead(true)}
+            className={`${pageToolbarBtnClass} disabled:opacity-50`}
+          >
+            {clearBusy ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
+            Clear Read Notifications
+          </button>
+        </div>
       </div>
 
       {loading && items.length === 0 ? (
@@ -254,6 +270,19 @@ export function NotificationCenterPage() {
       ) : (
         <NotificationsTable items={filtered} onOpen={handleOpen} />
       )}
+
+      <AdminConfirmDialog
+        open={confirmClearRead}
+        title="Clear read notifications?"
+        message="Read notifications will be removed from your Inbox. Unread alerts stay. Notification records are kept for audit history."
+        confirmLabel="Clear read"
+        tone="danger"
+        loading={clearBusy}
+        onCancel={() => {
+          if (!clearBusy) setConfirmClearRead(false)
+        }}
+        onConfirm={() => void handleConfirmClearRead()}
+      />
 
       <MemberAnnouncementDialog
         open={showAnnouncement}

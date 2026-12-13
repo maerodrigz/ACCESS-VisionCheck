@@ -1,3 +1,5 @@
+import { formatAdminNotificationCopy } from './notificationDisplay'
+
 export type NotificationCategory =
   | 'documentation_request'
   | 'task_assignment'
@@ -5,6 +7,8 @@ export type NotificationCategory =
   | 'ai_detection'
   | 'feedback'
   | 'system_alert'
+
+export { formatAdminNotificationCopy } from './notificationDisplay'
 
 export interface AdminNotification {
   id: number
@@ -21,7 +25,7 @@ export interface AdminNotification {
   route: string
   /** Integrity review alert that an admin decision marked read (history preserved). */
   resolved: boolean
-  /** Legacy wording that claimed AI-generated without separated risk/provenance (display only). */
+  /** Legacy wording that claimed AI-generated without separated detection/provenance (display only). */
   historicalMisleadingCopy: boolean
 }
 
@@ -130,14 +134,15 @@ export function parseNotification(raw: Record<string, unknown>): AdminNotificati
   const category = categoryFromString(raw.category as string | undefined)
   const actionType = (raw.action_type as string | null) ?? null
   const actionRefId = raw.action_ref_id != null ? Number(raw.action_ref_id) : null
-  const title = String(raw.title ?? 'Notification')
-  const message = String(raw.message ?? raw.body ?? '')
+  const storedTitle = String(raw.title ?? 'Notification')
+  const storedMessage = String(raw.message ?? raw.body ?? '')
+  const display = formatAdminNotificationCopy(storedTitle, storedMessage)
   const unread = raw.is_read !== true
   const integrity = category === 'ai_detection' && actionType === 'review_media'
   return {
     id: Number(raw.id ?? -1),
-    title,
-    message,
+    title: display.title,
+    message: display.message,
     unread,
     category,
     priority: (raw.priority as 'high' | 'normal' | 'low') ?? 'normal',
@@ -148,7 +153,7 @@ export function parseNotification(raw: Record<string, unknown>): AdminNotificati
     timeAgo: formatTimeAgo(raw.created_at),
     route: routeForNotification(actionType, category, Number.isFinite(actionRefId) ? actionRefId : null),
     resolved: integrity && !unread,
-    historicalMisleadingCopy: isHistoricalMisleadingAiCopy(title, message),
+    historicalMisleadingCopy: isHistoricalMisleadingAiCopy(storedTitle, storedMessage),
   }
 }
 

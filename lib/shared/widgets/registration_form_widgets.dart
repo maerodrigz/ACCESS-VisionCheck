@@ -19,6 +19,9 @@ class RegistrationFormField extends StatelessWidget {
     this.enabled = true,
     this.onChanged,
     this.mobileAuthStyle = false,
+    this.focusNode,
+    this.fieldKey,
+    this.scrollPadding,
   });
 
   final String label;
@@ -35,6 +38,16 @@ class RegistrationFormField extends StatelessWidget {
   final bool enabled;
   final void Function(String)? onChanged;
   final bool mobileAuthStyle;
+  final FocusNode? focusNode;
+  final Key? fieldKey;
+
+  /// Extra inset so Flutter scrolls the focused field above the Android keyboard.
+  final EdgeInsets? scrollPadding;
+
+  /// Modest inset. The registration sheet already ends above the keyboard,
+  /// so a large bottom pad would shove the focused field into the header.
+  static const EdgeInsets mobileAuthFieldScrollPadding =
+      EdgeInsets.fromLTRB(20, 20, 20, 28);
 
   @override
   Widget build(BuildContext context) {
@@ -52,7 +65,9 @@ class RegistrationFormField extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         TextFormField(
+          key: fieldKey,
           controller: controller,
+          focusNode: focusNode,
           keyboardType: keyboardType,
           obscureText: obscureText,
           maxLines: maxLines,
@@ -61,6 +76,10 @@ class RegistrationFormField extends StatelessWidget {
           textInputAction: textInputAction,
           onFieldSubmitted: onFieldSubmitted,
           onChanged: onChanged,
+          scrollPadding: scrollPadding ??
+              (mobileAuthStyle
+                  ? mobileAuthFieldScrollPadding
+                  : const EdgeInsets.all(20)),
           decoration: InputDecoration(
             hintText: hint,
             prefixIcon: icon != null

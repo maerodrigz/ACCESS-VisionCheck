@@ -128,13 +128,28 @@ function uploadsRelativePath(path: string): string | null {
  * Resolve media paths for `<img>` / `<video>` tags.
  * Stored absolute LAN URLs are rewritten to `/uploads/...` when using the Vite proxy.
  */
-/** Admin-authenticated stream URL for img/video tags (supports Range for video playback). */
-export function adminMediaStreamUrl(mediaId: number): string {
+/** Admin-authenticated stream URL for img/video tags (supports Range for video playback).
+ *
+ * variant=display (default): watermarked event photo when ready.
+ * variant=original: unwatermarked DB file_url for "View Original".
+ *
+ * Query ``access_token`` remains required for ``<img>`` / ``<video>`` tags that cannot
+ * send Authorization headers. The backend prefers an Authorization header when both
+ * are present and rejects revoked sessions for either form.
+ */
+export function adminMediaStreamUrl(
+  mediaId: number,
+  options?: { variant?: 'display' | 'original' },
+): string {
   if (!mediaId) return ''
   const token = getStoredToken()
+  const variant = options?.variant ?? 'display'
+  const params = new URLSearchParams()
+  if (variant && variant !== 'display') params.set('variant', variant)
+  if (token) params.set('access_token', token)
+  const qs = params.toString()
   const base = `${API_BASE.replace(/\/$/, '')}/admin/media/${mediaId}/stream`
-  if (!token) return base
-  return `${base}?access_token=${encodeURIComponent(token)}`
+  return qs ? `${base}?${qs}` : base
 }
 
 /**

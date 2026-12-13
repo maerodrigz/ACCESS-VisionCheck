@@ -15,7 +15,9 @@ import {
   isProbeSmokeTestRow,
   matchesIntegrityInbox,
   parseAiDetectionRow,
+  resolveAiDetectionOutcome,
   sortDetectionRows,
+  type AiDetectionOutcomeCategory,
   type AiReviewRiskTier,
 } from './aiDetection'
 import { fetchNotifications } from '../api/notifications'
@@ -124,7 +126,10 @@ export interface AiReviewQueueRecentItem {
   mediaId: number
   fileName: string
   timeAgo: string
+  /** Donut bucket only; display label uses `outcome`. */
   riskTier: AiReviewRiskTier
+  /** Shared Media Integrity AI detection outcome. */
+  outcome: AiDetectionOutcomeCategory
 }
 
 export type { AiReviewRiskTier }
@@ -206,13 +211,17 @@ function buildAiReviewQueue(rows: AiDetectionRow[]): AiReviewQueueSnapshot {
   }
   const recentItems = sortDetectionRows(pending)
     .slice(0, 3)
-    .map((r) => ({
-      id: r.id,
-      mediaId: r.media_id,
-      fileName: r.media_name,
-      timeAgo: formatTimeAgo(r.scanned_at),
-      riskTier: aiReviewRiskTier(r),
-    }))
+    .map((r) => {
+      const outcome = resolveAiDetectionOutcome(r)
+      return {
+        id: r.id,
+        mediaId: r.media_id,
+        fileName: r.media_name,
+        timeAgo: formatTimeAgo(r.scanned_at),
+        riskTier: aiReviewRiskTier(r),
+        outcome,
+      }
+    })
 
   return {
     highRisk,

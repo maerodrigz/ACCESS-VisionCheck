@@ -325,6 +325,9 @@ class Challenge {
   final int xp;
   bool completed;
   String status;
+  /// Documentation Request status from `GET /tasks` (`request_status`).
+  /// Authoritative for Admin "Completed" — do not infer from event date.
+  final String? requestStatus;
   final String? taskRole;
   final String? venue;
   final String? eventDate;
@@ -338,6 +341,7 @@ class Challenge {
     required this.xp,
     this.completed = false,
     this.status = 'assigned',
+    this.requestStatus,
     this.taskRole,
     this.venue,
     this.eventDate,

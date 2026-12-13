@@ -17,7 +17,10 @@ import {
 import { useNavigate } from 'react-router-dom'
 import { adminMediaStreamUrl } from '../../api/media'
 import { AdminCard } from '../AdminCard'
-import { aiReviewRiskLabel, type AiReviewRiskTier } from '../../lib/aiDetection'
+import {
+  aiDetectionOutcomeLabel,
+  type AiDetectionOutcomeCategory,
+} from '../../lib/aiDetection'
 import type {
   ActiveDocumenterSnapshot,
   AiReviewQueueSnapshot,
@@ -370,7 +373,7 @@ export function MediaEvaluationOverviewPanel({ stats }: { stats: EvalOverviewSta
         <EvalMiniTile
           icon={Bot}
           color="var(--color-danger)"
-          label="AI Risk Flagged"
+          label="AI Detected"
           value={stats.aiFlagged}
           trend={stats.aiFlaggedTrend}
           invertTrend
@@ -580,24 +583,32 @@ const AI_QUEUE_COLORS = {
   low: '#94a3b8',
 } as const
 
-function AiReviewRiskBadge({ tier }: { tier: AiReviewRiskTier }) {
-  if (tier === 'high') {
+function AiDetectionOutcomeBadge({ outcome }: { outcome: AiDetectionOutcomeCategory }) {
+  const label = aiDetectionOutcomeLabel(outcome)
+  if (outcome === 'ai_detected') {
     return (
       <span className="shrink-0 rounded-md bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-700">
-        {aiReviewRiskLabel(tier)}
+        {label}
       </span>
     )
   }
-  if (tier === 'suspicious') {
+  if (outcome === 'suspicious' || outcome === 'unavailable') {
     return (
       <span className="shrink-0 rounded-md bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
-        {aiReviewRiskLabel(tier)}
+        {label}
+      </span>
+    )
+  }
+  if (outcome === 'pending') {
+    return (
+      <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+        {label}
       </span>
     )
   }
   return (
     <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-      {aiReviewRiskLabel(tier)}
+      {label}
     </span>
   )
 }
@@ -670,9 +681,9 @@ function AiReviewQueueDonut({
       <ul className="min-w-0 flex-1 space-y-1.5">
         {(
           [
-            { key: 'high' as const, label: 'High Risk', count: highRisk, color: AI_QUEUE_COLORS.high },
+            { key: 'high' as const, label: 'AI Detected', count: highRisk, color: AI_QUEUE_COLORS.high },
             { key: 'suspicious' as const, label: 'Suspicious', count: suspicious, color: AI_QUEUE_COLORS.suspicious },
-            { key: 'low' as const, label: 'Low Risk', count: lowRisk, color: AI_QUEUE_COLORS.low },
+            { key: 'low' as const, label: 'No AI Detected', count: lowRisk, color: AI_QUEUE_COLORS.low },
           ] as const
         ).map((row) => (
           <li key={row.key} className="flex items-center justify-between gap-2 text-[11px]">
@@ -768,7 +779,7 @@ export function AiReviewQueuePanel({ snapshot }: { snapshot: AiReviewQueueSnapsh
                         <p className="truncate text-xs font-bold text-[var(--color-text-primary)]">{item.fileName}</p>
                         <p className="text-[10px] text-[var(--color-text-secondary)]">{item.timeAgo}</p>
                       </div>
-                      <AiReviewRiskBadge tier={item.riskTier} />
+                      <AiDetectionOutcomeBadge outcome={item.outcome} />
                       <ChevronRight size={16} className="shrink-0 text-[var(--color-text-muted)]" aria-hidden />
                     </button>
                   </li>

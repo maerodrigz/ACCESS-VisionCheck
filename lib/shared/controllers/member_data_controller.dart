@@ -1115,6 +1115,7 @@ class MemberDataController extends ChangeNotifier {
           xp: 150,
           completed: status == 'completed' || status == 'done',
           status: status,
+          requestStatus: (t['request_status'] as String?)?.toLowerCase(),
           taskRole: taskRole,
           venue: t['venue'] as String?,
           eventDate: eventDt != null ? _formatEventDate(eventDt) : null,
@@ -1295,9 +1296,17 @@ class MemberDataController extends ChangeNotifier {
     requestorTeamCompleteRequestIds = teamComplete;
   }
 
+  Future<void>? _markAllReadInFlight;
+
   /// Reload in-app notifications only (`GET /notifications`).
   Future<void> refreshNotifications() async {
     if (!authController.isLoggedIn) return;
+    final pending = _markAllReadInFlight;
+    if (pending != null) {
+      try {
+        await pending;
+      } catch (_) {}
+    }
     final rows = await memberApiService.getNotifications();
     appState.notifications
       ..clear()
@@ -1883,11 +1892,15 @@ class MemberDataController extends ChangeNotifier {
   }
 
   /// Event documentation upload tied to an assignment (no AI evaluation pipeline).
+  ///
+  /// When [refreshAfter] is false (bulk sessions), call [refreshAfterCoverageUploads]
+  /// once after the batch so the gallery is not reloaded per file.
   Future<void> uploadEventCoverage({
     required List<int> bytes,
     required String fileName,
     required int requestId,
     String? title,
+    bool refreshAfter = true,
   }) async {
     await memberApiService.uploadMedia(
       bytes: bytes,
@@ -1895,6 +1908,13 @@ class MemberDataController extends ChangeNotifier {
       requestId: requestId,
       displayName: title,
     );
+    if (refreshAfter) {
+      await refreshAfterCoverageUploads();
+    }
+  }
+
+  /// Refresh assignment + event gallery after one or more coverage uploads.
+  Future<void> refreshAfterCoverageUploads() async {
     try {
       await _syncTasksSection();
     } catch (_) {}
@@ -2201,12 +2221,30 @@ class MemberDataController extends ChangeNotifier {
   }
 
   Future<void> markAllNotificationsRead() async {
-    await memberApiService.markAllNotificationsRead();
+    final hadUnread = appState.notifications.any((n) => !n.read);
     for (final n in appState.notifications) {
       n.read = true;
     }
     appState.notifyListeners();
     notifyListeners();
+    final existing = _markAllReadInFlight;
+    if (existing != null) {
+      await existing;
+      return;
+    }
+    if (!hadUnread) return;
+    final flight = memberApiService.markAllNotificationsRead();
+    _markAllReadInFlight = flight;
+    try {
+      await flight;
+    } catch (_) {
+      _markAllReadInFlight = null;
+      await refreshNotifications();
+    } finally {
+      if (identical(_markAllReadInFlight, flight)) {
+        _markAllReadInFlight = null;
+      }
+    }
   }
 
   Future<void> clearReadNotifications() async {

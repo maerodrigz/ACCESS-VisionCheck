@@ -47,6 +47,15 @@ async def _app_lifespan(_app: FastAPI):
         await asyncio.sleep(12)
         await asyncio.to_thread(reconcile_pending_media_evaluations)
 
+        def _recover_stale_watermarks() -> None:
+            # Environment gate lives inside run_startup_watermark_recovery
+            # (skips pytest + non-local DB hosts unless APP_ENV=production).
+            from app.services.event_photo_watermark import run_startup_watermark_recovery
+
+            run_startup_watermark_recovery()
+
+        await asyncio.to_thread(_recover_stale_watermarks)
+
         def _warm_probe_detector() -> None:
             from app.services.dedicated_ai_detector import active_ai_detector_backend
 
@@ -151,7 +160,7 @@ upload_path = Path(settings.upload_dir)
 upload_path.mkdir(parents=True, exist_ok=True)
 if settings.is_production:
     # Branding / profile avatars only (practice evaluations stay behind JWT stream routes).
-    for public_sub in ("branding", "profiles"):
+    for public_sub in ("branding", "profiles", "watermarks"):
         sub = upload_path / public_sub
         sub.mkdir(parents=True, exist_ok=True)
         app.mount(

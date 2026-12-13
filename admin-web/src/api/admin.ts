@@ -335,7 +335,12 @@ export function unarchiveServiceRequest(requestId: number) {
 
 export function assignMemberToRequest(
   requestId: number,
-  body: { member_id: number; task_role: string; admin_notes?: string },
+  body: {
+    member_id: number
+    task_role: string
+    admin_notes?: string
+    replaces_assignment_id?: number
+  },
 ) {
   return apiRequest<Record<string, unknown>>(`/admin/service-requests/${requestId}/assign`, {
     method: 'POST',
@@ -360,7 +365,8 @@ export function assignDocumentationTeam(
     photographer_id?: number
     videographer_id?: number
     admin_notes?: string
-    replaces_assignment_id?: number
+    replaces_photographer_assignment_id?: number
+    replaces_videographer_assignment_id?: number
   },
 ) {
   return apiRequest<Record<string, unknown>>(`/admin/service-requests/${requestId}/assign-team`, {

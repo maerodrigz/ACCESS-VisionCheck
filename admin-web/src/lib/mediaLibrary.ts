@@ -23,7 +23,11 @@ export interface MediaAsset {
   id: number
   fileName: string
   fileType: string
+  /** Preferred display URL from API (watermarked when ready). */
   fileUrl: string
+  /** Unwatermarked original URL when provided by the API. */
+  originalFileUrl: string | null
+  watermarkStatus: string | null
   eventName: string
   albumName: string
   uploaderName: string
@@ -41,7 +45,10 @@ export interface MediaAsset {
   isBestShot: boolean
   isVideo: boolean
   isPhoto: boolean
+  /** Preview stream: watermarked when ready (display variant). */
   thumbnailUrl: string
+  /** Explicit original stream for Admin "View Original". */
+  originalStreamUrl: string | null
   mediaTypeLabel: string
   uploaderRoleLabel: string
   publishedStatusLabel: string
@@ -183,11 +190,16 @@ function mapEventRow(row: EventMediaRow): MediaAsset | null {
     : ['4032×3024', '6000×4000', '3264×2448']
   const resolutionLabel = resolutionPresets[id % resolutionPresets.length]
 
+  const originalFileUrl = row.original_file_url?.trim() || null
+  const watermarkStatus = row.watermark_status?.trim() || null
+
   return {
     id,
     fileName,
     fileType,
     fileUrl,
+    originalFileUrl,
+    watermarkStatus,
     eventName: eventTitle,
     albumName,
     uploaderName: row.uploader_name,
@@ -206,7 +218,8 @@ function mapEventRow(row: EventMediaRow): MediaAsset | null {
     isBestShot: Boolean(row.is_best_shot) && fbStatus !== 'published',
     isVideo,
     isPhoto: !isVideo,
-    thumbnailUrl: adminMediaStreamUrl(id) || mediaUrl(fileUrl),
+    thumbnailUrl: adminMediaStreamUrl(id, { variant: 'display' }) || mediaUrl(fileUrl),
+    originalStreamUrl: isVideo ? null : adminMediaStreamUrl(id, { variant: 'original' }),
     mediaTypeLabel: isVideo ? 'Video' : 'Photo',
     uploaderRoleLabel: isVideo ? 'Videographer' : 'Photographer',
     publishedStatusLabel: fbStatusLabel(fbStatus),
@@ -242,12 +255,22 @@ function mapRow(row: Record<string, unknown>): MediaAsset | null {
   const mediaCategory = (row.media_category as MediaCategory) ?? (requestId ? 'event_documentation' : 'member_evaluation')
   const approvalStatus = (row.approval_status as ApprovalStatus) ?? 'not_applicable'
   const fbStatus = (row.facebook_publish_status as FacebookPublishStatus) ?? 'not_published'
+  const originalFileUrl =
+    typeof row.original_file_url === 'string' && row.original_file_url.trim()
+      ? row.original_file_url.trim()
+      : null
+  const watermarkStatus =
+    typeof row.watermark_status === 'string' && row.watermark_status.trim()
+      ? row.watermark_status.trim()
+      : null
 
   return {
     id,
     fileName,
     fileType,
     fileUrl,
+    originalFileUrl,
+    watermarkStatus,
     eventName: eventTitle,
     albumName,
     uploaderName: String(row.uploader_name ?? 'Unknown'),
@@ -266,7 +289,14 @@ function mapRow(row: Record<string, unknown>): MediaAsset | null {
     isBestShot: Boolean(row.is_best_shot) && fbStatus !== 'published',
     isVideo,
     isPhoto: !isVideo,
-    thumbnailUrl: mediaUrl(fileUrl),
+    thumbnailUrl:
+      mediaCategory === 'event_documentation'
+        ? adminMediaStreamUrl(id, { variant: 'display' }) || mediaUrl(fileUrl)
+        : mediaUrl(fileUrl),
+    originalStreamUrl:
+      !isVideo && mediaCategory === 'event_documentation'
+        ? adminMediaStreamUrl(id, { variant: 'original' })
+        : null,
     mediaTypeLabel: isVideo ? 'Video' : 'Photo',
     uploaderRoleLabel: isVideo ? 'Videographer' : 'Photographer',
     publishedStatusLabel: fbStatusLabel(fbStatus),

@@ -148,7 +148,7 @@ List<(String, List<AppNotification>)> _groupByTime(List<AppNotification> items) 
 // ── Entry point ───────────────────────────────────────────────────────────────
 
 void showNotifications(BuildContext context) {
-  unawaited(memberDataController.refreshNotifications());
+  unawaited(memberDataController.markAllNotificationsRead());
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,

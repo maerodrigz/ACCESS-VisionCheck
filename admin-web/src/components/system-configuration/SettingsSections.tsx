@@ -18,6 +18,7 @@ import {
   type SystemSettingsConfig,
 } from '../../lib/systemConfiguration'
 import { BrandingLogoPanel } from './BrandingLogoPanel'
+import { WatermarkManagementPanel } from './WatermarkManagementPanel'
 
 function AiModelBlock({
   title,
@@ -336,6 +337,9 @@ export function MediaSettingsSection({
         </>
       }
     >
+      <div className="mb-5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-alt,#f8fafc)] p-4">
+        <WatermarkManagementPanel />
+      </div>
       <div className="sys-config__media-grid">
         <section className="sys-config__workflow">
           <div className="sys-config__workflow-head">

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Bell, Loader2, Menu, Search } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { fetchNotifications } from '../api/notifications'
+import { fetchNotifications, markAllNotificationsRead } from '../api/notifications'
+import { emitNotificationsChanged, NOTIFICATIONS_CHANGED } from '../lib/notificationEvents'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { resolveGlobalSearch } from '../lib/globalAdminSearch'
-import { NOTIFICATIONS_CHANGED } from '../lib/notificationEvents'
 import { parseNotification } from '../lib/notifications'
 import { pageTitleForPath } from '../lib/pageTitles'
 import { ProfileDropdown } from './ProfileDropdown'
@@ -182,7 +182,15 @@ export function TopBar({ mobile = false, onMenuClick }: TopBarProps) {
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <button
           type="button"
-          onClick={() => navigate('/notifications')}
+          onClick={() => {
+            if (unread > 0) {
+              setUnread(0)
+              void markAllNotificationsRead()
+                .then(() => emitNotificationsChanged())
+                .catch(() => loadUnread())
+            }
+            navigate('/notifications')
+          }}
           className={[
             topIconBtnClass,
             onNotifications ? 'border-[var(--color-accent-primary)]/50 text-[var(--color-accent-primary)]' : '',

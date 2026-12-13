@@ -64,3 +64,8 @@ class DocumentationRequest(TimestampMixin, Base):
     )
     media_files = relationship("MediaFile", back_populates="request", cascade="all, delete-orphan")
     feedbacks = relationship("Feedback", back_populates="request", cascade="all, delete-orphan")
+    watermark_logos = relationship(
+        "DocumentationRequestWatermarkLogo",
+        back_populates="request",
+        cascade="all, delete-orphan",
+    )

@@ -25,6 +25,12 @@ String? memberMediaDisplayUrl({
     return ApiConfig.mediaUrl(raw);
   }
 
+  // Watermarked local derivatives must use the JWT stream so production hosts
+  // without a public /uploads/watermarked mount still show the ready image.
+  if (raw.contains('/watermarked/') && mediaId != null && mediaId > 0) {
+    return _memberStreamUrl(mediaId);
+  }
+
   if (raw.isNotEmpty) {
     final absolute = ApiConfig.mediaUrl(raw);
     if (absolute.isNotEmpty) return absolute;

@@ -7,7 +7,6 @@ import { DrawerBackButton } from '../AdminBackButton'
 import { AdminConfirmDialog } from '../AdminConfirmDialog'
 import {
   archiveServiceRequest,
-  fetchRequestAssignments,
   fetchServiceRequest,
   setRequestStatus,
   unarchiveServiceRequest,
@@ -15,11 +14,17 @@ import {
 import { useToast } from '../../context/ToastContext'
 import type { DocumentationRequestItem } from '../../lib/documentationRequests'
 import { formatRequestTimeRange, requestRefLabel } from '../../lib/documentationRequests'
+import {
+  canMarkRequestCompleted,
+  fulfillmentHint,
+  parseFulfillmentPayload,
+  type DocumentationFulfillment,
+  type FulfillmentLoadState,
+} from '../../lib/documentationFulfillment'
 import { AssignDocumentationTeamPanel } from './AssignDocumentationTeamPanel'
+import { RequestWatermarkPanel } from './RequestWatermarkPanel'
 import { RequestMemberRatingsSection } from './RequestMemberRatingsSection'
 import { PriorityBadge, StatusBadge } from './RequestBadges'
-
-const CONFIRMED_ASSIGNMENT_STATUSES = new Set(['accepted', 'in_progress', 'assigned', 'completed'])
 
 function startOfDay(d: Date): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate())
@@ -28,10 +33,6 @@ function startOfDay(d: Date): Date {
 function isEventDateReached(eventDate?: Date): boolean {
   if (!eventDate) return false
   return startOfDay(eventDate).getTime() <= startOfDay(new Date()).getTime()
-}
-
-function hasConfirmedCoverage(assignments: { status: string }[]): boolean {
-  return assignments.some((a) => CONFIRMED_ASSIGNMENT_STATUSES.has(a.status.toLowerCase()))
 }
 
 function InfoField({ label, children }: { label: string; children: ReactNode }) {
@@ -65,10 +66,16 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
   const [actionsOpen, setActionsOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const actionsRef = useRef<HTMLDivElement>(null)
-  const [assignments, setAssignments] = useState<{ status: string }[]>([])
+  const [fulfillment, setFulfillment] = useState<DocumentationFulfillment | null>(null)
+  const [fulfillmentState, setFulfillmentState] = useState<FulfillmentLoadState>('idle')
+  const [fulfillmentTick, setFulfillmentTick] = useState(0)
   const [timeLabel, setTimeLabel] = useState(() =>
     formatRequestTimeRange(initialItem.startTime, initialItem.endTime),
   )
+
+  function refreshFulfillment() {
+    setFulfillmentTick((n) => n + 1)
+  }
 
   useEffect(() => {
     setItem(initialItem)
@@ -93,6 +100,8 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
 
   useEffect(() => {
     let cancelled = false
+    setFulfillmentState('loading')
+    setFulfillment(null)
     void fetchServiceRequest(initialItem.id)
       .then((row) => {
         if (cancelled) return
@@ -103,41 +112,20 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
           const details = String(row.description ?? row.details ?? '')
           setItem((prev) => (details && !prev.details ? { ...prev, details } : prev))
         }
+        const parsed = parseFulfillmentPayload(row.fulfillment)
+        setFulfillment(parsed)
+        setFulfillmentState(parsed ? 'ready' : 'error')
       })
       .catch(() => {
-        /* keep times from the list payload */
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [initialItem.id, initialItem.startTime, initialItem.endTime])
-
-  useEffect(() => {
-    const approved =
-      initialItem.displayStatus === 'approved' ||
-      initialItem.displayStatus === 'completed' ||
-      initialItem.displayStatus === 'archived'
-    if (!approved) {
-      setAssignments([])
-      return
-    }
-    let cancelled = false
-    void fetchRequestAssignments(initialItem.id)
-      .then((rows) => {
         if (cancelled) return
-        setAssignments(
-          rows.map((r) => ({
-            status: String(r.status ?? ''),
-          })),
-        )
-      })
-      .catch(() => {
-        if (!cancelled) setAssignments([])
+        /* keep times from the list payload; do not enable Mark completed */
+        setFulfillment(null)
+        setFulfillmentState('error')
       })
     return () => {
       cancelled = true
     }
-  }, [initialItem.id, initialItem.displayStatus])
+  }, [initialItem.id, initialItem.startTime, initialItem.endTime, fulfillmentTick])
 
   async function approve() {
     setSubmitting(true)
@@ -247,11 +235,13 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
   const canApprove = item.displayStatus === 'pending'
   const canReject = item.displayStatus === 'pending'
   const eventDateReached = isEventDateReached(item.eventDate)
-  const coverageConfirmed = hasConfirmedCoverage(assignments)
-  const canMarkCompleted =
-    item.displayStatus === 'approved' &&
-    item.rawStatus.toLowerCase() !== 'completed' &&
-    coverageConfirmed
+  const canMarkCompleted = canMarkRequestCompleted({
+    displayStatus: item.displayStatus,
+    rawStatus: item.rawStatus,
+    fulfillment,
+    fulfillmentState,
+  })
+  const incompleteFulfillmentHint = fulfillmentHint(fulfillment)
   const showTeamPanel =
     item.displayStatus === 'approved' ||
     item.displayStatus === 'completed' ||
@@ -462,15 +452,12 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
             item={item}
             onAssigned={async () => {
               await onUpdated()
-              try {
-                const rows = await fetchRequestAssignments(item.id)
-                setAssignments(rows.map((r) => ({ status: String(r.status ?? '') })))
-              } catch {
-                /* keep prior assignment state */
-              }
+              refreshFulfillment()
             }}
           />
         ) : null}
+
+        <RequestWatermarkPanel requestId={item.id} visible={showTeamPanel} />
 
         <RequestMemberRatingsSection
           requestId={item.id}
@@ -479,16 +466,30 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
           completed={item.displayStatus === 'completed' || item.displayStatus === 'archived'}
         />
 
-        {showCompletionHint && !canMarkCompleted ? (
+        {showCompletionHint && fulfillmentState === 'loading' ? (
           <div className="rounded-xl border border-[var(--color-border)] px-3 py-2.5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
-            Mark completed unlocks after at least one assigned member accepts coverage.
+            Checking documentation submissions…
+          </div>
+        ) : null}
+
+        {showCompletionHint && fulfillmentState === 'error' ? (
+          <div className="rounded-xl border border-[var(--color-border)] px-3 py-2.5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
+            Could not verify documentation submissions. Mark completed stays unavailable until the
+            check succeeds.
+          </div>
+        ) : null}
+
+        {showCompletionHint && fulfillmentState === 'ready' && !canMarkCompleted ? (
+          <div className="rounded-xl border border-[var(--color-border)] px-3 py-2.5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
+            {incompleteFulfillmentHint ??
+              'Upload the required event documentation before marking completed.'}
           </div>
         ) : null}
 
         {showCompletionHint && canMarkCompleted && !eventDateReached ? (
           <div className="rounded-xl border border-[var(--color-border)] px-3 py-2.5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
-            Scheduled event date is {item.eventDateLabel}. You may mark completed when documentation is
-            finished, including multi-day or extended campus events that run past that date.
+            Scheduled event date is {item.eventDateLabel}. Required documentation is on file, so you
+            may mark completed even though the event date is still upcoming.
           </div>
         ) : null}
 

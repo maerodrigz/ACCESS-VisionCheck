@@ -29,6 +29,16 @@ class ServiceRequestCreate(BaseModel):
     requirements: str | None = None
 
 
+class DocumentationFulfillmentOut(BaseModel):
+    required_types: list[str] = Field(default_factory=list)
+    fallback_any: bool = False
+    present_types: list[str] = Field(default_factory=list)
+    missing_types: list[str] = Field(default_factory=list)
+    eligible_count: int = 0
+    complete: bool = False
+    message: str | None = None
+
+
 class ServiceRequestOut(BaseModel):
     id: int
     requestor_id: int
@@ -48,6 +58,7 @@ class ServiceRequestOut(BaseModel):
     requestor_archived_at: datetime | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    fulfillment: DocumentationFulfillmentOut | None = None
 
     model_config = {"from_attributes": True}
 
@@ -79,10 +90,18 @@ class ServiceRequestStatusUpdate(BaseModel):
     rejection_reason: str | None = None
 
 
-def _to_out(row: DocumentationRequest) -> ServiceRequestOut:
+def _fulfillment_out(db: Session, row: DocumentationRequest) -> DocumentationFulfillmentOut:
+    from app.services.documentation_request_fulfillment import evaluate_fulfillment
+
+    summary = evaluate_fulfillment(db, row)
+    return DocumentationFulfillmentOut(**summary.as_dict())
+
+
+def _to_out(row: DocumentationRequest, db: Session | None = None) -> ServiceRequestOut:
     requestor_name = None
     if row.requestor is not None:
         requestor_name = row.requestor.fullname or row.requestor.email
+    fulfillment = _fulfillment_out(db, row) if db is not None else None
     return ServiceRequestOut(
         id=row.id,
         requestor_id=row.requestor_id,
@@ -102,6 +121,7 @@ def _to_out(row: DocumentationRequest) -> ServiceRequestOut:
         requestor_archived_at=row.requestor_archived_at,
         created_at=row.created_at,
         updated_at=row.updated_at,
+        fulfillment=fulfillment,
     )
 
 
@@ -176,7 +196,7 @@ def get_service_request(
     if not row:
         raise HTTPException(status_code=404, detail="Request not found")
     _assert_can_access(row, current_user)
-    return _to_out(row)
+    return _to_out(row, db)
 
 
 @router.post("/service-requests", response_model=ServiceRequestOut)
@@ -232,7 +252,7 @@ def create_service_request(
 
     row = req_crud.get(db, row.id)
     assert row is not None
-    return _to_out(row)
+    return _to_out(row, db)
 
 
 @router.patch("/service-requests/{request_id}")
@@ -267,19 +287,12 @@ def update_service_request_status(
                 detail="Rejection reason is required (at least 8 characters)",
             )
     if status == "completed":
-        from app.crud import assignment as assignment_crud
-        from app.models.assignment_constants import ACCEPTED, IN_PROGRESS, LEGACY_ASSIGNED
+        from app.services.documentation_request_fulfillment import assert_can_mark_completed
 
-        confirmed = [
-            a
-            for a in assignment_crud.list_for_request(db, row.id)
-            if a.status in (ACCEPTED, IN_PROGRESS, LEGACY_ASSIGNED, "completed")
-        ]
-        if not confirmed:
-            raise HTTPException(
-                status_code=400,
-                detail="At least one assigned member must accept coverage before marking completed.",
-            )
+        try:
+            assert_can_mark_completed(db, row)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     req_crud.update_status(db, row, body.status, body.rejection_reason)
     row = req_crud.get(db, request_id)
     assert row is not None
@@ -371,7 +384,7 @@ def reschedule_service_request(
 
     row = req_crud.get(db, row.id)
     assert row is not None
-    return _to_out(row)
+    return _to_out(row, db)
 
 
 def _assert_requestor_owner(row: DocumentationRequest, user: User) -> None:
@@ -401,7 +414,7 @@ def requestor_archive_service_request(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     row = req_crud.get(db, row.id) or row
-    return _to_out(row)
+    return _to_out(row, db)
 
 
 @router.post(
@@ -420,4 +433,4 @@ def requestor_restore_service_request(
     _assert_requestor_owner(row, current_user)
     row = req_crud.requestor_restore_request(db, row)
     row = req_crud.get(db, row.id) or row
-    return _to_out(row)
+    return _to_out(row, db)

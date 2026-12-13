@@ -31,8 +31,8 @@ const INBOX_CHIPS: { id: IntegrityInboxFilter; label: string }[] = [
   { id: 'all', label: 'All Scans' },
   { id: 'pending_scan', label: 'Pending Scan' },
   { id: 'suspicious', label: 'Suspicious' },
-  { id: 'ai_generated', label: 'AI Generated' },
-  { id: 'human', label: 'Human' },
+  { id: 'ai_generated', label: 'AI Detected' },
+  { id: 'human', label: 'No AI Detected' },
   { id: 'resolved', label: 'Resolved' },
 ]
 

@@ -43,7 +43,7 @@ export function NotificationsTable({ items, onOpen }: Props) {
               <th className="px-4 py-3">Category</th>
               <th className="px-4 py-3">Priority</th>
               <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3">When</th>
+              <th className="px-4 py-3">Date Received</th>
               <th className="px-4 py-3 text-right">Action</th>
             </tr>
           </thead>
@@ -100,7 +100,7 @@ export function NotificationsTable({ items, onOpen }: Props) {
                     {n.historicalMisleadingCopy ? (
                       <span
                         className="w-fit text-[10px] font-semibold text-[var(--color-text-muted)]"
-                        title="Stored before AI risk and source provenance were separated. Record unchanged."
+                        title="Stored before AI detection and source provenance were separated. Record unchanged."
                       >
                         Historical wording
                       </span>

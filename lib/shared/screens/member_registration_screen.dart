@@ -28,6 +28,10 @@ class _MemberRegistrationScreenState extends State<MemberRegistrationScreen> {
   final _phoneCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
   final _confirmCtrl = TextEditingController();
+  final _passwordFocus = FocusNode();
+  final _confirmFocus = FocusNode();
+  final _passwordFieldKey = GlobalKey();
+  final _confirmFieldKey = GlobalKey();
   bool _obscurePass = true;
   bool _obscureConfirm = true;
   bool _loading = false;
@@ -35,7 +39,16 @@ class _MemberRegistrationScreenState extends State<MemberRegistrationScreen> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    _passwordFocus.addListener(() => _ensureFieldVisible(_passwordFocus, _passwordFieldKey));
+    _confirmFocus.addListener(() => _ensureFieldVisible(_confirmFocus, _confirmFieldKey));
+  }
+
+  @override
   void dispose() {
+    _passwordFocus.dispose();
+    _confirmFocus.dispose();
     _nameCtrl.dispose();
     _studentIdCtrl.dispose();
     _emailCtrl.dispose();
@@ -43,6 +56,23 @@ class _MemberRegistrationScreenState extends State<MemberRegistrationScreen> {
     _passwordCtrl.dispose();
     _confirmCtrl.dispose();
     super.dispose();
+  }
+
+  void _ensureFieldVisible(FocusNode node, GlobalKey fieldKey) {
+    if (!node.hasFocus) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = fieldKey.currentContext;
+      if (!mounted || ctx == null || !node.hasFocus) return;
+      // Reveal just enough to clear the keyboard. Do not pin the field to the
+      // top of the sheet, which hides Mobile Number and crowds the header.
+      Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+        alignment: 0.72,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      );
+    });
   }
 
   Future<void> _submit() async {
@@ -166,6 +196,8 @@ class _MemberRegistrationScreenState extends State<MemberRegistrationScreen> {
               RegistrationFormField(
                 label: 'Password',
                 controller: _passwordCtrl,
+                focusNode: _passwordFocus,
+                fieldKey: _passwordFieldKey,
                 hint: 'At least 6 characters',
                 icon: Icons.lock_outline,
                 obscureText: _obscurePass,
@@ -177,12 +209,15 @@ class _MemberRegistrationScreenState extends State<MemberRegistrationScreen> {
                   onPressed: () => setState(() => _obscurePass = !_obscurePass),
                 ),
                 textInputAction: TextInputAction.next,
+                onFieldSubmitted: (_) => _confirmFocus.requestFocus(),
                 mobileAuthStyle: mobileAuth,
               ),
               const SizedBox(height: 14),
               RegistrationFormField(
                 label: 'Confirm Password',
                 controller: _confirmCtrl,
+                focusNode: _confirmFocus,
+                fieldKey: _confirmFieldKey,
                 hint: 'Re-enter password',
                 icon: Icons.lock_outline,
                 obscureText: _obscureConfirm,
@@ -243,7 +278,11 @@ class _MemberRegistrationScreenState extends State<MemberRegistrationScreen> {
     );
 
     if (mobileAuth) {
-      return MobileAuthScaffold.signUp(body: formBody);
+      return MobileAuthScaffold.signUp(
+        pinFormBelowHeader: true,
+        formSheetKey: const ValueKey('member_registration_form_sheet'),
+        body: formBody,
+      );
     }
 
     return Scaffold(

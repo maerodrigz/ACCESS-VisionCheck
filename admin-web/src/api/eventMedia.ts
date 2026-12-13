@@ -8,7 +8,12 @@ export interface EventMediaRow {
   id: number
   file_name: string
   file_type: string
+  /** Preferred display URL (watermarked when ready). Not the DB original column. */
   file_url: string
+  /** Unwatermarked original from media_files.file_url. */
+  original_file_url?: string | null
+  watermarked_file_url?: string | null
+  watermark_status?: string | null
   request_id: number | null
   media_category: MediaCategory
   approval_status: ApprovalStatus

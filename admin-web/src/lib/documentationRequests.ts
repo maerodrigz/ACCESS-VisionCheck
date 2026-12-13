@@ -34,10 +34,70 @@ export interface DocumentationRequestItem {
   archivedAt?: Date
 }
 
-function parseDate(raw: unknown): Date | undefined {
+/** Operating timezone for documentation-request calendar comparisons. */
+export const DOCUMENTATION_REQUEST_TZ = 'Asia/Manila'
+
+const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+type CalendarDay = { year: number; month: number; day: number }
+
+/**
+ * Parse API timestamps and date-only event dates.
+ * YYYY-MM-DD is treated as a civil calendar date (local midnight components),
+ * never as UTC midnight, so Manila (UTC+8) does not shift the intended day.
+ */
+export function parseDate(raw: unknown): Date | undefined {
   if (raw == null) return undefined
-  const d = new Date(String(raw))
+  const text = String(raw).trim()
+  if (!text) return undefined
+
+  const dateOnly = DATE_ONLY_RE.exec(text)
+  if (dateOnly) {
+    const year = Number(dateOnly[1])
+    const month = Number(dateOnly[2])
+    const day = Number(dateOnly[3])
+    const local = new Date(year, month - 1, day)
+    if (
+      local.getFullYear() !== year ||
+      local.getMonth() !== month - 1 ||
+      local.getDate() !== day
+    ) {
+      return undefined
+    }
+    return local
+  }
+
+  const d = new Date(text)
   return Number.isNaN(d.getTime()) ? undefined : d
+}
+
+function calendarDayInTimeZone(instant: Date, timeZone: string): CalendarDay {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+  }).formatToParts(instant)
+  const year = Number(parts.find((p) => p.type === 'year')?.value)
+  const month = Number(parts.find((p) => p.type === 'month')?.value)
+  const day = Number(parts.find((p) => p.type === 'day')?.value)
+  return { year, month, day }
+}
+
+/** Calendar day encoded on a Date built from a date-only API value. */
+function calendarDayFromLocalDate(eventDate: Date): CalendarDay {
+  return {
+    year: eventDate.getFullYear(),
+    month: eventDate.getMonth() + 1,
+    day: eventDate.getDate(),
+  }
+}
+
+/** Whole calendar days from `from` to `to` (positive when `to` is after `from`). */
+function calendarDaysBetween(from: CalendarDay, to: CalendarDay): number {
+  const fromUtc = Date.UTC(from.year, from.month - 1, from.day)
+  const toUtc = Date.UTC(to.year, to.month - 1, to.day)
+  return Math.round((toUtc - fromUtc) / 86_400_000)
 }
 
 function formatDate(d?: Date): string {
@@ -95,10 +155,22 @@ function deriveDisplayStatus(
   return 'pending'
 }
 
-function derivePriority(eventDate: Date | undefined, status: RequestDisplayStatus): RequestPriority {
+/**
+ * Priority from event calendar date vs Asia/Manila "today".
+ * Pass `now` in tests for a deterministic reference instant.
+ */
+export function derivePriority(
+  eventDate: Date | undefined,
+  status: RequestDisplayStatus,
+  now: Date = new Date(),
+): RequestPriority {
   if (status === 'completed' || status === 'archived' || status === 'rejected') return 'low'
-  if (!eventDate) return 'normal'
-  const days = Math.floor((eventDate.getTime() - Date.now()) / 86400000)
+  if (!eventDate || Number.isNaN(eventDate.getTime())) return 'normal'
+
+  const today = calendarDayInTimeZone(now, DOCUMENTATION_REQUEST_TZ)
+  const eventDay = calendarDayFromLocalDate(eventDate)
+  const days = calendarDaysBetween(today, eventDay)
+
   if (days < 0) return 'high'
   if (days <= 2) return 'urgent'
   if (days <= 7) return 'high'

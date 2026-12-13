@@ -1,0 +1,31 @@
+"""Watermark status / placement constants."""
+
+WATERMARK_PENDING = "pending"
+WATERMARK_READY = "ready"
+WATERMARK_FAILED = "failed"
+WATERMARK_SKIPPED = "skipped"
+
+WATERMARK_STATUSES = (
+    WATERMARK_PENDING,
+    WATERMARK_READY,
+    WATERMARK_FAILED,
+    WATERMARK_SKIPPED,
+)
+
+PLACEMENT_BOTTOM_RIGHT = "bottom_right"
+PLACEMENT_BOTTOM_LEFT = "bottom_left"
+PLACEMENT_BOTTOM_CENTER = "bottom_center"
+
+WATERMARK_PLACEMENTS = (
+    PLACEMENT_BOTTOM_RIGHT,
+    PLACEMENT_BOTTOM_LEFT,
+    PLACEMENT_BOTTOM_CENTER,
+)
+
+ACCESS_LOGO_SLUG = "access"
+USTP_LOGO_SLUG = "ustp"
+
+LOGO_ALLOWED_EXT = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+LOGO_MAX_BYTES = 5 * 1024 * 1024
+LOGO_MAX_EDGE_PX = 4096
+LOGO_MIN_EDGE_PX = 32

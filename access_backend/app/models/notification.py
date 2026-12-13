@@ -1,6 +1,8 @@
 """In-app alerts for admins and members."""
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text
+from datetime import datetime
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -21,5 +23,9 @@ class Notification(TimestampMixin, Base):
     priority: Mapped[str] = mapped_column(String(20), nullable=False, default="normal", index=True)
     action_type: Mapped[str | None] = mapped_column(String(40))
     action_ref_id: Mapped[int | None] = mapped_column(Integer)
+    # Soft-clear from inbox (audit row retained). Null = visible in inbox.
+    dismissed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
 
     user = relationship("User", back_populates="notifications")

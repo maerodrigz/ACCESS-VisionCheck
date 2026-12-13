@@ -50,7 +50,7 @@ export const FEATURE_HEADERS = {
   mediaIntegrity: {
     icon: ShieldCheck,
     title: 'Media Integrity',
-    description: 'Review media risk assessments, source provenance, and verification decisions.',
+    description: 'Review AI detection results, source provenance, and verification decisions.',
   },
   requesterFeedback: {
     icon: MessageSquareHeart,

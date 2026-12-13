@@ -96,7 +96,8 @@ def admin_clear_read_notifications(
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin),
 ):
-    count = notification_crud.delete_read_admin_inbox(db, admin_user_id=admin.id)
+    """Soft-clear read inbox rows (dismissed_at). Audit history retained; unread untouched."""
+    count = notification_crud.dismiss_read_admin_inbox(db, admin_user_id=admin.id)
     return MessageResponse(message=f"Cleared {count} read notifications")
 
 

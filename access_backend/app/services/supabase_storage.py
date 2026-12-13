@@ -160,7 +160,12 @@ def can_resolve_supabase_storage() -> bool:
 def is_supabase_storage_configured() -> bool:
     if not (settings.supabase_storage_enabled or "").strip().lower() in ("1", "true", "yes"):
         return False
-    return can_resolve_supabase_storage()
+    if not can_resolve_supabase_storage():
+        return False
+    # Fail closed for pytest / accidental local→production uploads.
+    from app.env_isolation import supabase_mutations_allowed
+
+    return supabase_mutations_allowed(settings_obj=settings)
 
 
 def supabase_max_upload_bytes() -> int:

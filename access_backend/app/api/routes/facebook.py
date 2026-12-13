@@ -66,7 +66,11 @@ def _share_media(
     default_message = message or f"{media.file_name} — ACCESS VisionCheck"
     row = fb_crud.create_attempt(db, media_id=media_id, message=default_message)
 
-    public_url, local_path = resolve_image_source(media.file_url, media.file_type)
+    from app.services.event_photo_watermark import display_media_file_url
+
+    public_url, local_path = resolve_image_source(
+        display_media_file_url(media), media.file_type
+    )
 
     try:
         fb_id = facebook_service.post_to_facebook(
@@ -118,7 +122,9 @@ def _share_via_browser(
         action="facebook_share_browser",
         description=f"Opened Facebook share for media {media_id}",
     )
-    public, _ = resolve_image_source(media.file_url, media.file_type)
+    from app.services.event_photo_watermark import display_media_file_url
+
+    public, _ = resolve_image_source(display_media_file_url(media), media.file_type)
     link = share_url or public or ""
     page_id = (settings.facebook_page_id or "").strip()
     page_link = f"https://www.facebook.com/profile.php?id={page_id}" if page_id else ""

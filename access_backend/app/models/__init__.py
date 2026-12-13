@@ -39,6 +39,9 @@ from app.models.announcement import Announcement
 from app.models.announcement_member_read import AnnouncementMemberRead
 from app.models.system_branding import SystemBranding
 from app.models.system_settings import SystemSettings
+from app.models.watermark_logo import WatermarkLogo
+from app.models.watermark_settings import WatermarkSettings
+from app.models.documentation_request_watermark_logo import DocumentationRequestWatermarkLogo
 from app.models.push_device_token import PushDeviceToken
 from app.models.registration_email_otp import RegistrationEmailOtp
 from app.models.password_reset_email_otp import PasswordResetEmailOtp
@@ -79,6 +82,9 @@ __all__ = [
     "Announcement",
     "AnnouncementMemberRead",
     "SystemBranding",
+    "WatermarkLogo",
+    "WatermarkSettings",
+    "DocumentationRequestWatermarkLogo",
     "SystemSettings",
     "PushDeviceToken",
     "RegistrationEmailOtp",

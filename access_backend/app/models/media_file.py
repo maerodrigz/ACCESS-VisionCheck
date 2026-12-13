@@ -65,6 +65,10 @@ class MediaFile(Base):
         index=True,
     )
     replacement_lifecycle: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    # Event photo watermark derivative (same row as original; never a second media record).
+    watermarked_file_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    watermark_status: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    watermark_config_snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     uploader = relationship("User", back_populates="uploaded_media")
     request = relationship("DocumentationRequest", back_populates="media_files")

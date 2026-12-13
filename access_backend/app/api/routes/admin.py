@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.services.event_photo_watermark import display_media_file_url
 from app.services.supabase_storage import normalize_supabase_storage_url
 
 from app.api.deps import require_admin
@@ -41,15 +42,32 @@ def _require_admin_token(
     credentials: HTTPAuthorizationCredentials | None,
     access_token: str | None,
 ) -> User:
-    token = credentials.credentials if credentials else (access_token or "").strip()
+    """Admin auth aligned with ``require_admin`` / ``get_current_user``.
+
+    Prefer ``Authorization: Bearer`` over the query ``access_token`` (needed for
+    ``<img>`` / ``<video>`` tags that cannot set headers). Verifies JWT, Admin
+    role, and an active (non-revoked, non-expired) session row.
+    """
+    from app.crud import session as session_crud
+
+    header_token = (credentials.credentials if credentials else "") or ""
+    header_token = header_token.strip()
+    query_token = (access_token or "").strip()
+    # Prefer Authorization header when both are present.
+    token = header_token or query_token
     if not token:
         raise HTTPException(status_code=401, detail="No token")
     payload = decode_access_token(token)
     if not payload:
         raise HTTPException(status_code=401, detail="Invalid token")
+    active = session_crud.get_active_session(db, token)
+    if active is None:
+        raise HTTPException(status_code=401, detail="Session revoked")
     user = user_crud.get_by_id(db, int(payload["userId"]))
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="User not found")
+    if active.user_id != user.id:
+        raise HTTPException(status_code=401, detail="Invalid token")
     if user.role.role_name != RoleName.ADMIN:
         raise HTTPException(status_code=403, detail="Admin only")
     return user
@@ -70,9 +88,9 @@ def _display_status(status: str) -> str:
     return status.strip().lower().capitalize()
 
 
-def _request_to_json(row) -> dict:
+def _request_to_json(row, db=None) -> dict:
     requestor = row.requestor
-    return {
+    payload = {
         "request_id": row.id,
         "requester_id": row.requestor_id,
         "requester_name": requestor.fullname if requestor else "Unknown",
@@ -82,11 +100,17 @@ def _request_to_json(row) -> dict:
         "event_date": row.event_date.isoformat() if row.event_date else None,
         "venue": row.venue,
         "details": row.description,
+        "requirements": row.requirements,
         "status": _display_status(row.status),
         "rejection_reason": row.rejection_reason,
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "archived_at": row.archived_at.isoformat() if getattr(row, "archived_at", None) else None,
     }
+    if db is not None:
+        from app.services.documentation_request_fulfillment import evaluate_fulfillment
+
+        payload["fulfillment"] = evaluate_fulfillment(db, row).as_dict()
+    return payload
 
 
 def _media_json(m) -> dict:
@@ -99,7 +123,12 @@ def _media_json(m) -> dict:
         "id": m.id,
         "file_name": m.file_name,
         "file_type": m.file_type,
-        "file_url": normalize_supabase_storage_url(m.file_url or ""),
+        "file_url": normalize_supabase_storage_url(display_media_file_url(m)),
+        "original_file_url": normalize_supabase_storage_url(m.file_url or ""),
+        "watermarked_file_url": normalize_supabase_storage_url(m.watermarked_file_url or "")
+        if getattr(m, "watermarked_file_url", None)
+        else None,
+        "watermark_status": getattr(m, "watermark_status", None),
         "request_id": m.request_id,
         "media_category": getattr(m, "media_category", "member_evaluation" if is_standalone else "event_documentation"),
         "approval_status": getattr(m, "approval_status", "not_applicable"),
@@ -159,7 +188,7 @@ def list_analytics_reports(db: Session = Depends(get_db), _: User = Depends(requ
 @router.get("/service-requests")
 def list_service_requests(db: Session = Depends(get_db), _: User = Depends(require_admin)):
     rows = req_crud.list_all(db)
-    return [_request_to_json(r) for r in rows]
+    return [_request_to_json(r, db) for r in rows]
 
 
 @router.post("/service-requests/{request_id}/archive")
@@ -196,6 +225,7 @@ class AssignMemberBody(BaseModel):
     member_id: int
     task_role: str = Field(default="photographer", max_length=50)
     admin_notes: str | None = Field(default=None, max_length=2000)
+    replaces_assignment_id: int | None = None
 
 
 @router.post("/service-requests/{request_id}/assign")
@@ -225,14 +255,18 @@ def assign_member_to_request(
     if member.status != UserStatus.APPROVED:
         raise HTTPException(status_code=400, detail="Member account is not approved")
 
-    assignment, event = assignment_crud.create_assignment(
-        db,
-        request=row,
-        member_id=body.member_id,
-        assigned_by=admin.id,
-        task_role=body.task_role,
-        admin_notes=body.admin_notes,
-    )
+    try:
+        assignment, event = assignment_crud.create_assignment(
+            db,
+            request=row,
+            member_id=body.member_id,
+            assigned_by=admin.id,
+            task_role=body.task_role,
+            admin_notes=body.admin_notes,
+            replaces_assignment_id=body.replaces_assignment_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     notify_events.notify_task_assigned(
         db,
         body.member_id,
@@ -262,6 +296,10 @@ class AssignTeamBody(BaseModel):
     photographer_id: int | None = None
     videographer_id: int | None = None
     admin_notes: str | None = Field(default=None, max_length=2000)
+    # Per-role replacement links (preferred).
+    replaces_photographer_assignment_id: int | None = None
+    replaces_videographer_assignment_id: int | None = None
+    # Legacy single field — applied only when the matching role-specific id is omitted.
     replaces_assignment_id: int | None = None
 
 
@@ -326,9 +364,7 @@ def assign_documentation_team(
     from app.crud import assignment as assignment_crud
     from app.crud import user as user_crud
     from app.models.enums import RoleName, UserStatus
-    from app.models.request_assignment import RequestAssignment
     from app.services import notification_events as notify_events
-    from sqlalchemy import select
 
     row = req_crud.get(db, request_id)
     if not row:
@@ -342,6 +378,25 @@ def assign_documentation_team(
     if body.photographer_id is not None and body.videographer_id == body.photographer_id:
         raise HTTPException(status_code=400, detail="Photographer and videographer must be different members.")
 
+    def _replaces_id_for_role(role: str) -> int | None:
+        if role == "photographer":
+            if body.replaces_photographer_assignment_id is not None:
+                return body.replaces_photographer_assignment_id
+        elif role == "videographer":
+            if body.replaces_videographer_assignment_id is not None:
+                return body.replaces_videographer_assignment_id
+        # Legacy: only use shared id when it targets a declined row of this role.
+        if body.replaces_assignment_id is None:
+            return None
+        legacy = assignment_crud.get(db, body.replaces_assignment_id)
+        if (
+            legacy is not None
+            and legacy.request_id == request_id
+            and legacy.task_role.strip().lower() == role
+        ):
+            return body.replaces_assignment_id
+        return None
+
     created: list[dict] = []
 
     def _assign(member_id: int, role: str) -> None:
@@ -352,15 +407,19 @@ def assign_documentation_team(
             raise HTTPException(status_code=400, detail="Selected user is not a member")
         if member.status != UserStatus.APPROVED:
             raise HTTPException(status_code=400, detail="Member account is not approved")
+        # Re-load request after prior role commit so locks see fresh state.
+        current = req_crud.get(db, request_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="Request not found")
         try:
-            assignment, event = assignment_crud.create_assignment(
+            assignment, _event = assignment_crud.create_assignment(
                 db,
-                request=row,
+                request=current,
                 member_id=member_id,
                 assigned_by=admin.id,
                 task_role=role,
                 admin_notes=body.admin_notes,
-                replaces_assignment_id=body.replaces_assignment_id,
+                replaces_assignment_id=_replaces_id_for_role(role),
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -368,14 +427,14 @@ def assign_documentation_team(
             db,
             member_id,
             assignment.id,
-            row.title,
+            current.title,
             role,
         )
         notify_events.notify_requestor_coverage_assigned(
             db,
-            row.requestor_id,
-            row.id,
-            row.title,
+            current.requestor_id,
+            current.id,
+            current.title,
             member.fullname or member.email,
             role,
         )
@@ -386,6 +445,7 @@ def assign_documentation_team(
                 "member_name": member.fullname,
                 "task_role": role,
                 "status": assignment.status,
+                "replaces_assignment_id": assignment.replaces_assignment_id,
             }
         )
 
@@ -558,11 +618,20 @@ def _admin_media_content_type(file_name: str, file_type: str | None) -> str:
 def stream_admin_media(
     media_id: int,
     access_token: str | None = Query(None, alias="access_token"),
+    variant: str = Query(
+        "display",
+        description="display = watermarked when ready; original = unwatermarked DB file_url",
+    ),
     credentials: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
     db: Session = Depends(get_db),
 ):
-    """Authenticated media stream for admin previews (img/video tags cannot send JWT headers)."""
+    """Authenticated media stream for admin previews (img/video tags cannot send JWT headers).
+
+    Default variant=display serves the watermarked event photo when ready.
+    Use variant=original for the Admin "View Original" action.
+    """
     _require_admin_token(db, credentials, access_token)
+    from app.services.event_photo_watermark import resolve_stream_source_url
     from app.services.media_file_bytes import local_media_path, read_media_file_bytes
 
     media = media_crud.get(db, media_id)
@@ -574,7 +643,8 @@ def stream_admin_media(
         stream_suffix_for_content_type,
     )
 
-    file_url = normalize_supabase_storage_url(media.file_url or "")
+    source = resolve_stream_source_url(media, variant=variant)
+    file_url = normalize_supabase_storage_url(source)
     content_type = _admin_media_content_type(media.file_name, media.file_type)
     local = local_media_path(file_url)
     if local is not None:
@@ -589,7 +659,7 @@ def stream_admin_media(
     if file_url.startswith("http://") or file_url.startswith("https://"):
         return RedirectResponse(url=file_url, status_code=307)
 
-    content = read_media_file_bytes(file_url, timeout=120.0)
+    content = read_media_file_bytes(source, timeout=120.0)
     if not content:
         raise HTTPException(status_code=404, detail="Media file unavailable")
 

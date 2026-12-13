@@ -6,7 +6,7 @@ import mimetypes
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy import Date, cast, func, select
 from sqlalchemy.exc import IntegrityError
@@ -144,8 +144,12 @@ def _media_out(m, base_url: str | None = None) -> MediaOut:
     show_scores = member_may_view_scores(criteria, review_status)
 
     storage_removed = getattr(m, "storage_removed_at", None) is not None
-    # List cards use stream URLs for supabase-ref; do not sign every row on GET /media.
-    url = member_list_file_url(m.file_url, storage_removed=storage_removed)
+    # Response file_url is the preferred display URL. DB column media_files.file_url
+    # remains the original; event photos prefer the watermarked derivative when ready.
+    from app.services.event_photo_watermark import display_media_file_url
+
+    display_src = display_media_file_url(m) if not storage_removed else (m.file_url or "")
+    url = member_list_file_url(display_src, storage_removed=storage_removed)
     if base_url and url.startswith("/"):
         url = f"{base_url}{url}"
     return MediaOut(
@@ -250,10 +254,21 @@ def _stream_content_type(file_name: str, file_type: str | None) -> str:
 @router.get("/{media_id}/stream")
 def stream_member_media(
     media_id: int,
+    variant: str = Query(
+        "display",
+        description="Member streams are display-only. original is rejected; use Admin stream for originals.",
+    ),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_approved),
 ):
-    """JWT-protected stream for Flutter thumbnails (img/video cannot use supabase-ref)."""
+    """JWT-protected stream for Flutter thumbnails (img/video cannot use supabase-ref).
+
+    Members always receive the display variant (watermarked when ready). Requesting
+    ``variant=original`` is rejected so Members cannot bypass watermarks.
+    Videos always stream the original recording. Admin "View Original" uses
+    ``GET /api/admin/media/{id}/stream?variant=original``.
+    """
+    from app.services.event_photo_watermark import resolve_stream_source_url
     from app.services.media_file_bytes import local_media_path, read_media_file_bytes
 
     media = media_crud.get(db, media_id)
@@ -267,7 +282,22 @@ def stream_member_media(
         stream_suffix_for_content_type,
     )
 
-    file_url = normalize_supabase_storage_url(media.file_url or "")
+    raw_variant = (variant or "display").strip().lower()
+    if raw_variant in ("", "display"):
+        stream_variant = "display"
+    elif raw_variant == "original":
+        raise HTTPException(
+            status_code=403,
+            detail="Members cannot stream the original image. Use the display variant.",
+        )
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid variant. Members may only use variant=display.",
+        )
+
+    source = resolve_stream_source_url(media, variant=stream_variant)
+    file_url = normalize_supabase_storage_url(source)
     content_type = _stream_content_type(media.file_name, media.file_type)
     local = local_media_path(file_url)
     if local is not None:
@@ -284,7 +314,7 @@ def stream_member_media(
     if file_url.startswith("http://") or file_url.startswith("https://"):
         return RedirectResponse(url=file_url, status_code=307)
 
-    content = read_media_file_bytes(media.file_url or "", timeout=120.0)
+    content = read_media_file_bytes(source, timeout=120.0)
     if not content:
         raise HTTPException(status_code=404, detail="Media file unavailable")
 
@@ -404,6 +434,22 @@ async def upload_media(
     is_video = is_video_extension(db, ext, media_category)
     if media_category == MEDIA_CATEGORY_EVALUATION and is_video:
         assert_evaluation_video_duration(db, ext, content)
+
+    if is_event and request_id is not None:
+        from app.services.event_documentation_upload_auth import (
+            EventDocUploadAuthError,
+            assert_event_documentation_upload_authorized,
+        )
+
+        try:
+            assert_event_documentation_upload_authorized(
+                db,
+                user=current_user,
+                request_id=request_id,
+                is_video=is_video,
+            )
+        except EventDocUploadAuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
     if media_category == MEDIA_CATEGORY_EVALUATION:
         from app.services.media_upload_config import assert_practice_media_title
@@ -597,6 +643,37 @@ async def upload_media(
             logging.getLogger(__name__).exception(
                 "Requestor gallery notify failed for request %s", request_id
             )
+        # Event photos: queue watermark derivative (never blocks successful upload).
+        if not is_video:
+            from app.services.event_photo_watermark import (
+                mark_pending_for_event_photo,
+                schedule_media_watermark,
+            )
+
+            try:
+                row = mark_pending_for_event_photo(db, row)
+                wm_media_id = row.id
+
+                def _enqueue_watermark() -> None:
+                    schedule_media_watermark(wm_media_id)
+
+                background_tasks.add_task(_enqueue_watermark)
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "Failed to schedule watermark for media_id=%s", getattr(row, "id", None)
+                )
+        else:
+            from app.models.watermark_constants import WATERMARK_SKIPPED
+
+            try:
+                row.watermark_status = WATERMARK_SKIPPED
+                db.commit()
+                db.refresh(row)
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "Failed to mark video watermark skipped media_id=%s",
+                    getattr(row, "id", None),
+                )
     if media_category == MEDIA_CATEGORY_EVALUATION and settings_crud.is_ai_media_evaluation_enabled(db):
         metadata_copy = evaluation_metadata
         media_id = row.id

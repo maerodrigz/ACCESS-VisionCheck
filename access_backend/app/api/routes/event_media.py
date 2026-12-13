@@ -41,11 +41,19 @@ class BulkFacebookPublishBody(BaseModel):
     message: str | None = Field(None, max_length=5000)
 
 
-def _event_media_json(m, file_url: str | None = None) -> dict:
+def _event_media_json(m, file_url: str | None = None, *, original_file_url: str | None = None) -> dict:
+    from app.services.event_photo_watermark import display_media_file_url
+
     req = m.request
+    display_raw = display_media_file_url(m)
     resolved = (
         file_url
         if file_url is not None
+        else normalize_supabase_storage_url(display_raw)
+    )
+    original_resolved = (
+        original_file_url
+        if original_file_url is not None
         else normalize_supabase_storage_url(m.file_url or "")
     )
     return {
@@ -53,6 +61,11 @@ def _event_media_json(m, file_url: str | None = None) -> dict:
         "file_name": m.file_name,
         "file_type": m.file_type,
         "file_url": resolved,
+        "original_file_url": original_resolved,
+        "watermarked_file_url": normalize_supabase_storage_url(m.watermarked_file_url or "")
+        if getattr(m, "watermarked_file_url", None)
+        else None,
+        "watermark_status": getattr(m, "watermark_status", None),
         "request_id": m.request_id,
         "media_category": m.media_category,
         "approval_status": m.approval_status,
@@ -88,8 +101,16 @@ def list_event_media(
         request_id=request_id,
         search=search,
     )
-    urls = resolve_supabase_storage_urls([m.file_url or "" for m in rows])
-    return [_event_media_json(m, file_url=urls[i]) for i, m in enumerate(rows)]
+    from app.services.event_photo_watermark import display_media_file_url
+
+    display_urls = [display_media_file_url(m) for m in rows]
+    originals = [m.file_url or "" for m in rows]
+    urls = resolve_supabase_storage_urls(display_urls)
+    original_urls = resolve_supabase_storage_urls(originals)
+    return [
+        _event_media_json(m, file_url=urls[i], original_file_url=original_urls[i])
+        for i, m in enumerate(rows)
+    ]
 
 
 @router.patch("/{media_id}/approval")

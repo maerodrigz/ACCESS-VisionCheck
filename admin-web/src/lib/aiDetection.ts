@@ -63,19 +63,126 @@ export function reviewStatusLabel(s: ReviewStatus): string {
     accepted_with_warning: 'Accepted with Warning',
     reupload_requested: 'Reupload Requested',
     rejected: 'Rejected',
-    automated_low_ai_risk: 'Low AI risk (auto)',
+    automated_low_ai_risk: 'No AI Detected (auto)',
   }
   return labels[s]
 }
 
-export function aiResultLabelText(label: AiResultLabel): string {
-  const map: Record<AiResultLabel, string> = {
-    human: 'Human',
-    ai_generated: 'High AI risk (automated)',
-    suspicious: 'Suspicious',
-    pending: 'Pending',
+/**
+ * User-facing AI detection outcome categories for Media Integrity.
+ * Mapped from existing detector labels / visual_risk_level — no new thresholds.
+ */
+export type AiDetectionOutcomeCategory =
+  | 'ai_detected'
+  | 'no_ai_detected'
+  | 'suspicious'
+  | 'pending'
+  | 'unavailable'
+
+/** Display labels for the three primary outcomes plus neutral pending/unavailable. */
+export function aiDetectionOutcomeLabel(outcome: AiDetectionOutcomeCategory): string {
+  switch (outcome) {
+    case 'ai_detected':
+      return 'AI Detected'
+    case 'no_ai_detected':
+      return 'No AI Detected'
+    case 'suspicious':
+      return 'Suspicious'
+    case 'pending':
+      return 'Pending Scan'
+    case 'unavailable':
+      return 'Requires Manual Review'
   }
-  return map[label]
+}
+
+/**
+ * Label-only fallback when a full detection row is unavailable.
+ * Prefer resolveAiDetectionOutcome whenever exif / triggers exist.
+ */
+export function aiDetectionOutcomeFromLabel(label: AiResultLabel): AiDetectionOutcomeCategory {
+  if (label === 'ai_generated') return 'ai_detected'
+  if (label === 'suspicious') return 'suspicious'
+  if (label === 'human') return 'no_ai_detected'
+  return 'pending'
+}
+
+function detectorUnavailableTrigger(
+  row: Pick<AiDetectionRow, 'exif_metadata'>,
+): boolean {
+  return (row.exif_metadata?.admin_review_triggers ?? []).some((t) =>
+    String(t).toLowerCase().includes('detector_unavailable'),
+  )
+}
+
+function storedVisualRiskLevel(
+  row: Pick<AiDetectionRow, 'exif_metadata'>,
+): string {
+  return String(row.exif_metadata?.visual_risk_level ?? '')
+    .trim()
+    .toLowerCase()
+}
+
+/**
+ * Authoritative Admin Media Integrity AI Detection Result.
+ * Uses existing ai_label + stored visual_risk_level + review triggers only.
+ * Does not invent detector thresholds or rewrite stored API values.
+ *
+ * Rules:
+ * - pending → Pending Scan (or Requires Manual Review if detector_unavailable)
+ * - ai_generated → AI Detected unless visual signal conflicts → Suspicious
+ * - human → No AI Detected only when visual is low; high/suspicious visual → Suspicious;
+ *   missing visual → Requires Manual Review
+ * - suspicious → always Suspicious (never upgraded by visual high)
+ * - insufficient / unknown → Requires Manual Review
+ */
+export function resolveAiDetectionOutcome(
+  row: Pick<AiDetectionRow, 'ai_label' | 'exif_metadata'>,
+): AiDetectionOutcomeCategory {
+  const label = row.ai_label
+
+  if (label === 'pending') {
+    if (detectorUnavailableTrigger(row)) return 'unavailable'
+    return 'pending'
+  }
+
+  if (detectorUnavailableTrigger(row)) return 'unavailable'
+
+  // Explicit suspicious classification is never upgraded to AI Detected.
+  if (label === 'suspicious') return 'suspicious'
+
+  const visual = storedVisualRiskLevel(row)
+  const visualElevated =
+    visual === 'high' || visual === 'suspicious' || visual === 'medium'
+  const visualLow = visual === 'low'
+  const visualKnown = visualElevated || visualLow
+
+  if (label === 'ai_generated') {
+    // Contradictory visual (low / suspicious) → conflict, not silent AI Detected.
+    if (visualLow || visual === 'suspicious' || visual === 'medium') return 'suspicious'
+    if (visual && !visualKnown && visual !== 'high') return 'suspicious'
+    return 'ai_detected'
+  }
+
+  if (label === 'human') {
+    if (visualElevated) return 'suspicious'
+    if (visualLow) return 'no_ai_detected'
+    // Missing or unrecognized visual signal: do not claim No AI Detected.
+    return 'unavailable'
+  }
+
+  return 'unavailable'
+}
+
+/** Accent color for outcome badges / technical details (display only). */
+export function aiDetectionOutcomeColor(outcome: AiDetectionOutcomeCategory): string {
+  if (outcome === 'ai_detected') return 'var(--color-danger)'
+  if (outcome === 'suspicious' || outcome === 'unavailable') return 'var(--color-warning)'
+  if (outcome === 'no_ai_detected') return 'var(--color-success)'
+  return 'var(--color-text-secondary)'
+}
+
+export function aiResultLabelText(label: AiResultLabel): string {
+  return aiDetectionOutcomeLabel(aiDetectionOutcomeFromLabel(label))
 }
 
 function parseExifMetadata(raw: unknown): ExifMetadata | undefined {
@@ -175,13 +282,13 @@ function confidenceText(label: AiResultLabel, score: number): string {
   const pct = Math.round(score * 100)
   switch (label) {
     case 'ai_generated':
-      return `${pct}% automated AI-risk score`
+      return `${pct}% AI detection score`
     case 'suspicious':
       return `${pct}% Suspicious confidence`
     case 'pending':
       return 'Pending scan'
     default:
-      return `${pct}% Human confidence`
+      return `${pct}% No-AI confidence`
   }
 }
 
@@ -240,19 +347,28 @@ export function isResolvedIntegrityReview(status: ReviewStatus): boolean {
   return RESOLVED_STATUSES.includes(status)
 }
 
+/** Donut/queue bucket keys derived from resolveAiDetectionOutcome (not a second classifier). */
 export type AiReviewRiskTier = 'high' | 'suspicious' | 'low'
 
-export function aiReviewRiskTier(row: AiDetectionRow): AiReviewRiskTier {
-  const risk = String(row.exif_metadata?.visual_risk_level ?? '').toLowerCase()
-  if (row.ai_label === 'ai_generated' || risk === 'high') return 'high'
-  if (row.ai_label === 'suspicious') return 'suspicious'
-  return 'low'
+/** Map shared outcome → dashboard donut bucket. */
+export function aiDetectionOutcomeToQueueTier(
+  outcome: AiDetectionOutcomeCategory,
+): AiReviewRiskTier {
+  if (outcome === 'ai_detected') return 'high'
+  if (outcome === 'no_ai_detected') return 'low'
+  // suspicious, pending, unavailable → needs-attention bucket
+  return 'suspicious'
 }
 
+export function aiReviewRiskTier(row: AiDetectionRow): AiReviewRiskTier {
+  return aiDetectionOutcomeToQueueTier(resolveAiDetectionOutcome(row))
+}
+
+/** Prefer aiDetectionOutcomeLabel(resolveAiDetectionOutcome(row)) for badges. */
 export function aiReviewRiskLabel(tier: AiReviewRiskTier): string {
-  if (tier === 'high') return 'High Risk'
-  if (tier === 'suspicious') return 'Suspicious'
-  return 'Low Risk'
+  if (tier === 'high') return aiDetectionOutcomeLabel('ai_detected')
+  if (tier === 'suspicious') return aiDetectionOutcomeLabel('suspicious')
+  return aiDetectionOutcomeLabel('no_ai_detected')
 }
 
 /** Count of member practice uploads needing admin integrity review (matches Media Integrity “Needs Action”). */

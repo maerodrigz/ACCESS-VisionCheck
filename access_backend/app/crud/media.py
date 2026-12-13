@@ -210,13 +210,18 @@ def list_approved_event_gallery(
 
 
 def gallery_media_json(m: MediaFile, base_url: str | None = None) -> dict:
-    """Member gallery payload — excludes evaluation scores and AI metadata."""
+    """Member gallery payload — excludes evaluation scores and AI metadata.
+
+    Response ``file_url`` is the preferred display URL (watermarked when ready).
+    The database column ``media_files.file_url`` remains the original upload.
+    """
+    from app.services.event_photo_watermark import display_media_file_url
     from app.services.supabase_storage import normalize_supabase_storage_url
 
     req = m.request
     if req is None or m.request_id is None:
         raise ValueError("Gallery media must be linked to a documentation request")
-    url = normalize_supabase_storage_url(m.file_url or "")
+    url = normalize_supabase_storage_url(display_media_file_url(m))
     if base_url and url.startswith("/"):
         url = f"{base_url}{url}"
     return {
@@ -233,6 +238,7 @@ def gallery_media_json(m: MediaFile, base_url: str | None = None) -> dict:
         "facebook_post_id": m.facebook_post_id
         if m.facebook_publish_status == "published"
         else None,
+        "watermark_status": getattr(m, "watermark_status", None),
     }
 
 
@@ -424,6 +430,13 @@ def delete_media_row_only(db: Session, media: MediaFile, *, commit: bool = True)
 def delete_media(db: Session, media: MediaFile) -> None:
     if media.file_url and media.file_url != REMOVED_STORAGE_FILE_URL:
         _delete_media_file_from_disk(media.file_url)
+    wm = getattr(media, "watermarked_file_url", None)
+    if wm and wm.strip() and wm != REMOVED_STORAGE_FILE_URL:
+        try:
+            _delete_media_file_from_disk(wm)
+        except Exception:
+            # Still remove the DB row; storage retry is best-effort for derivatives.
+            pass
     delete_media_row_only(db, media, commit=True)
 
 

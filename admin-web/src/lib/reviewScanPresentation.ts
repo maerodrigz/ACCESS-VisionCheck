@@ -1,5 +1,10 @@
 import type { AiDetectionRow, ExifMetadata, ExifMetadataField, ReviewStatus } from '../api/media'
-import { reviewStatusLabel } from './aiDetection'
+import {
+  aiDetectionOutcomeColor,
+  aiDetectionOutcomeLabel,
+  resolveAiDetectionOutcome,
+  reviewStatusLabel,
+} from './aiDetection'
 
 export type VisualRiskBand = 'LOW' | 'SUSPICIOUS' | 'HIGH'
 
@@ -8,14 +13,14 @@ export type CameraMetadataStatus = 'Present' | 'Partial' | 'Missing' | 'Unknown'
 const MANUAL_REVIEW_STATUSES: ReviewStatus[] = ['pending_review', 'needs_further_review']
 
 const REVIEW_TRIGGER_LABELS: Record<string, string> = {
-  visual_high: 'Visual detector: high AI-generation risk.',
-  visual_suspicious: 'Visual detector: elevated (suspicious) AI-generation risk.',
-  detector_unavailable: 'Video AI detector did not finish; manual review is required.',
+  visual_high: 'Visual detector: AI Detected.',
+  visual_suspicious: 'Visual detector: Suspicious / inconclusive AI signals.',
+  detector_unavailable: 'Video AI detector did not finish; Requires Manual Review.',
   security_ai_metadata: 'AI-related metadata indicator in the file.',
   filename_reexport: 'Filename suggests a gallery save, download, or re-export.',
   provenance_absent: 'No reliable original camera or container provenance.',
   provenance_partial_android:
-    'Partial Android recording metadata without camera make/model. This alone is not treated as AI-generated.',
+    'Partial Android recording metadata without camera make/model. This alone is not treated as AI Detected.',
   provenance_partial_other: 'Capture provenance is only partially verified.',
   provenance_download_resave: 'Photo appears to be a download or re-save without in-camera proof.',
   combined: 'Multiple integrity signals require an officer decision.',
@@ -39,7 +44,10 @@ export function integrityReviewTriggerLines(row: AiDetectionRow): string[] {
   return out
 }
 
-/** PROBE visual risk band — detector only (not filename / provenance queue rules). */
+/**
+ * PROBE visual band from stored visual_risk_level (or legacy probability fallback).
+ * Detector-only; not filename / provenance queue rules. Thresholds unchanged.
+ */
 export function detectorAiRiskBand(row: AiDetectionRow): VisualRiskBand {
   const level = String(row.exif_metadata?.visual_risk_level ?? '').toLowerCase()
   if (level === 'high') return 'HIGH'
@@ -84,23 +92,38 @@ export function detectorAiScoreLabel(row: AiDetectionRow): string | null {
   return pct != null ? `AI score: ${pct}` : null
 }
 
-function aiRiskBandWord(band: VisualRiskBand): string {
-  if (band === 'HIGH') return 'High'
-  if (band === 'SUSPICIOUS') return 'Moderate'
-  return 'Low'
-}
-
-/** Main UI label, e.g. "Low AI Risk (1%)". */
-export function detectorAiRiskSummaryLabel(row: AiDetectionRow): string {
-  const band = detectorAiRiskBand(row)
-  const word = aiRiskBandWord(band)
+/**
+ * Main Scan Results label from the shared resolver, e.g. "No AI Detected (12%)".
+ * Score percent is informational only; it does not change the outcome category.
+ */
+export function detectorAiDetectionSummaryLabel(row: AiDetectionRow): string {
+  const outcome = resolveAiDetectionOutcome(row)
+  const label = aiDetectionOutcomeLabel(outcome)
+  if (outcome === 'pending' || outcome === 'unavailable') return label
   const pct = probeRawPFakePercent(row)
-  return pct ? `${word} AI Risk (${pct})` : `${word} AI Risk`
+  return pct ? `${label} (${pct})` : label
 }
 
-/** @deprecated Prefer detectorAiRiskSummaryLabel. */
+/** @deprecated Prefer detectorAiDetectionSummaryLabel. */
+export function detectorAiRiskSummaryLabel(row: AiDetectionRow): string {
+  return detectorAiDetectionSummaryLabel(row)
+}
+
+/** @deprecated Prefer detectorAiDetectionSummaryLabel. */
 export function visualAiRiskSummaryLabel(row: AiDetectionRow): string {
-  return detectorAiRiskSummaryLabel(row)
+  return detectorAiDetectionSummaryLabel(row)
+}
+
+/** Detection Status line for advanced details — same resolver as list/modal/dashboard. */
+export function detectorAiDetectionStatusDisplay(row: AiDetectionRow): {
+  label: string
+  color: string
+} {
+  const outcome = resolveAiDetectionOutcome(row)
+  return {
+    label: aiDetectionOutcomeLabel(outcome),
+    color: aiDetectionOutcomeColor(outcome),
+  }
 }
 
 export interface SourceVerificationDisplay {
@@ -109,7 +132,7 @@ export interface SourceVerificationDisplay {
   color: string
 }
 
-/** Source / provenance verification — separate from PROBE AI-generation risk. */
+/** Source / provenance verification — separate from automated AI detection result. */
 export function sourceVerificationDisplay(row: AiDetectionRow): SourceVerificationDisplay {
   const outcome = (row.exif_metadata?.provenance_policy_outcome ?? '').trim().toLowerCase()
   const cam = cameraMetadataStatus(row.exif_metadata)
@@ -418,47 +441,54 @@ function humanizeProvenanceReason(raw: string): { kind: 'trigger' | 'fact'; text
 export function integrityManualReviewParagraph(row: AiDetectionRow): string | null {
   if (!integrityNeedsAdminAction(row)) return null
 
-  const outcome = (row.exif_metadata?.provenance_policy_outcome ?? '').trim().toLowerCase()
-  const band = detectorAiRiskBand(row)
+  const provenanceOutcome = (row.exif_metadata?.provenance_policy_outcome ?? '')
+    .trim()
+    .toLowerCase()
+  const detectionOutcome = resolveAiDetectionOutcome(row)
   const pct = probeRawPFakePercent(row)
   const parsed = rawProvenanceReasons(row).map(humanizeProvenanceReason)
   const trigger = parsed.find((p) => p.kind === 'trigger')
 
   const sentences: string[] = []
 
-  if (band === 'HIGH' || band === 'SUSPICIOUS') {
-    sentences.push(
-      `${detectorDisplayName(row)} reports ${band === 'HIGH' ? 'high' : 'elevated'} AI-generation risk${pct ? ` (${pct} P(fake))` : ''}.`,
-    )
-  } else if (pct) {
-    sentences.push(`AI-generation risk from the detector is low (${pct} P(fake)).`)
+  {
+    const outcomeLabel = aiDetectionOutcomeLabel(detectionOutcome)
+    if (detectionOutcome === 'ai_detected' || detectionOutcome === 'suspicious') {
+      sentences.push(
+        `${detectorDisplayName(row)} result: ${outcomeLabel}${pct ? ` (${pct} P(fake))` : ''}.`,
+      )
+    } else if (detectionOutcome === 'no_ai_detected' && pct) {
+      sentences.push(`Detector result: No AI Detected (${pct} P(fake)).`)
+    } else if (detectionOutcome === 'unavailable') {
+      sentences.push('AI detection is unavailable or incomplete and Requires Manual Review.')
+    }
   }
 
   const driver = (row.exif_metadata?.primary_review_driver ?? '').trim().toLowerCase()
-  if (driver === 'provenance_partial_android' && band === 'LOW') {
+  if (driver === 'provenance_partial_android' && detectionOutcome === 'no_ai_detected') {
     sentences.push(
-      'Visual AI-generation risk is low. Review is required because Android container metadata lacks camera make/model, not because the file was classified as AI-generated.',
+      'Detector result is No AI Detected. Review is required because Android container metadata lacks camera make/model, not because the file was classified as AI Detected.',
     )
   } else if (trigger) {
     sentences.push(trigger.text)
-  } else if (outcome === 'source_unverified') {
+  } else if (provenanceOutcome === 'source_unverified') {
     sentences.push('File source could not be verified from metadata alone.')
-  } else if (outcome === 'source_partially_verified') {
-    if (band === 'LOW') {
+  } else if (provenanceOutcome === 'source_partially_verified') {
+    if (detectionOutcome === 'no_ai_detected') {
       sentences.push(
-        'File source is only partially verified. Manual review is driven by provenance policy, not by elevated AI-generation score.',
+        'File source is only partially verified. Manual review is driven by provenance policy, not by an AI Detected result.',
       )
     } else {
       sentences.push('File source is only partially verified and needs an officer decision.')
     }
-  } else if (outcome === 'elevated_ai_risk' || outcome === 'high_ai_risk') {
-    sentences.push('Integrity policy requires admin review for this risk and provenance mix.')
+  } else if (provenanceOutcome === 'elevated_ai_risk' || provenanceOutcome === 'high_ai_risk') {
+    sentences.push('Integrity policy requires admin review for this detection and provenance mix.')
   } else if (sentences.length === 0) {
     sentences.push('This upload is in the manual review queue under the current integrity policy.')
   }
 
-  if (band === 'LOW' && pct && sentences.length === 1 && !trigger) {
-    sentences.push('Manual review is driven by source verification, not by AI-generation score.')
+  if (detectionOutcome === 'no_ai_detected' && pct && sentences.length === 1 && !trigger) {
+    sentences.push('Manual review is driven by source verification, not by the AI detection score.')
   }
 
   return sentences.join(' ')
@@ -510,16 +540,21 @@ export function integrityReviewReason(row: AiDetectionRow): string | null {
 
 /** Plain-language AI content check (main Review Scan view). */
 export function aiContentCheckExplanation(row: AiDetectionRow): string {
-  const band = detectorAiRiskBand(row)
+  const outcome = resolveAiDetectionOutcome(row)
   const pct = probeRawPFakePercent(row)
   const pctPhrase = pct ? ` (${pct} estimated)` : ''
-  if (band === 'HIGH') {
-    return `Automated screening suggests a higher chance this file may be AI-generated or heavily manipulated${pctPhrase}. This is a risk estimate, not proof.`
+  switch (outcome) {
+    case 'ai_detected':
+      return `Automated screening classified this file as AI Detected${pctPhrase}. This is a detection result, not definitive proof.`
+    case 'suspicious':
+      return `Automated screening returned Suspicious, conflicting, or inconclusive signals${pctPhrase}. Requires Manual Review before deciding.`
+    case 'no_ai_detected':
+      return `Automated screening result: No AI Detected${pctPhrase}. This does not prove the file is authentic.`
+    case 'pending':
+      return 'AI detection is still pending. Results will appear when the scan completes.'
+    case 'unavailable':
+      return 'AI detection is unavailable or incomplete. Requires Manual Review.'
   }
-  if (band === 'SUSPICIOUS') {
-    return `Automated screening flagged elevated AI-generation signals${pctPhrase}. Review the media and source information before deciding.`
-  }
-  return `Automated screening found low AI-generation signals${pctPhrase}. Low risk does not guarantee the file is authentic.`
 }
 
 /** Plain-language media source check (main Review Scan view). */
@@ -546,23 +581,23 @@ export function whyThisResultExplanation(row: AiDetectionRow): string {
   const bullets = integrityProvenanceBullets(row)
   if (bullets.length > 0) return bullets.join(' ')
   if (row.review_status === 'automated_low_ai_risk') {
-    return 'This upload met auto-clear rules under current policy: low AI-generation risk and acceptable source checks.'
+    return 'This upload met auto-clear rules under current policy: No AI Detected and acceptable source checks.'
   }
   return 'Use scan results, source verification, and the media preview together. Open Advanced Details for metadata and diagnostics.'
 }
 
 /** @deprecated Main view uses section explanations; kept for compatibility. */
 export function integrityAssessmentSummary(row: AiDetectionRow): string {
-  const risk = detectorAiRiskSummaryLabel(row)
+  const detection = detectorAiDetectionSummaryLabel(row)
   const source = sourceVerificationDisplay(row).status
   const decision = adminDecisionDisplay(row.review_status).label
   if (integrityNeedsAdminAction(row)) {
-    return `AI content: ${risk}. Source: ${source}. Review decision pending (${decision}).`
+    return `AI detection: ${detection}. Source: ${source}. Review decision pending (${decision}).`
   }
   if (row.review_status === 'automated_low_ai_risk') {
-    return `AI content: ${risk}. Source: ${source}. Auto-cleared by policy; override only if you disagree.`
+    return `AI detection: ${detection}. Source: ${source}. Auto-cleared by policy; override only if you disagree.`
   }
-  return `AI content: ${risk}. Source: ${source}. Review decision: ${decision}.`
+  return `AI detection: ${detection}. Source: ${source}. Review decision: ${decision}.`
 }
 
 /** Remaining EXIF fields not already shown in cameraFileDisplayRows (display only). */
@@ -606,4 +641,5 @@ export function detectorRiskHint(row: AiDetectionRow): string {
   return `${name} automated screening (not filename rules).`
 }
 
-export const INTEGRITY_AI_DISCLAIMER = 'AI detection provides a risk estimate, not definitive proof.'
+export const INTEGRITY_AI_DISCLAIMER =
+  'AI detection provides a screening result, not definitive proof that media is authentic or AI-generated.'

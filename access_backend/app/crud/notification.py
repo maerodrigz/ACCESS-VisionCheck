@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from sqlalchemy import and_, delete, not_, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
@@ -9,11 +11,16 @@ from app.models.role import Role
 from app.models.user import User
 
 
+def _visible_inbox_clause():
+    """Inbox rows that have not been soft-cleared (dismissed)."""
+    return Notification.dismissed_at.is_(None)
+
+
 def list_for_user(db: Session, user_id: int, *, limit: int = 100) -> list[Notification]:
     return list(
         db.scalars(
             select(Notification)
-            .where(Notification.user_id == user_id)
+            .where(Notification.user_id == user_id, _visible_inbox_clause())
             .order_by(Notification.created_at.desc())
             .limit(limit)
         )
@@ -43,7 +50,11 @@ def mark_read(db: Session, notification: Notification) -> Notification:
 def mark_all_read(db: Session, user_id: int) -> int:
     result = db.execute(
         update(Notification)
-        .where(Notification.user_id == user_id, Notification.is_read.is_(False))
+        .where(
+            Notification.user_id == user_id,
+            Notification.is_read.is_(False),
+            Notification.dismissed_at.is_(None),
+        )
         .values(is_read=True)
     )
     db.commit()
@@ -66,20 +77,33 @@ def _admin_user_ids_subquery():
 
 
 def _admin_inbox_visibility_clause():
-    """Admin-facing alerts: requestor workflow, integrity review, event doc uploads, assignment exceptions."""
+    """Admin-facing alerts: requestor workflow, integrity review, event doc uploads, assignment exceptions.
+
+    Title matching keeps historical generic titles and actor-first titles.
+    """
     member_only_actions = ("milestone", "view_admin_feedback", "view_result")
+    assignment_titles = or_(
+        Notification.title.in_(("Assignment declined", "Assignment completed")),
+        Notification.title.like("% declined an assignment"),
+        Notification.title.like("% completed an assignment"),
+        Notification.title.like("% accepted an assignment"),
+    )
+    media_upload_titles = or_(
+        Notification.title == "New media uploaded",
+        Notification.title.like("% uploaded event documentation"),
+    )
     return and_(
         or_(Notification.action_type.is_(None), Notification.action_type.notin_(member_only_actions)),
         or_(
             Notification.category.in_(("documentation_request", "feedback", "ai_detection")),
             and_(
                 Notification.category == "media_evaluation",
-                Notification.title == "New media uploaded",
+                media_upload_titles,
                 Notification.action_type.in_(("review_media", "view_result")),
             ),
             and_(
                 Notification.category == "task_assignment",
-                Notification.title.in_(("Assignment declined", "Assignment completed")),
+                assignment_titles,
             ),
         ),
     )
@@ -100,6 +124,7 @@ def purge_admin_inbox_noise(db: Session) -> int:
 def mark_all_read_admin_inbox(db: Session, *, admin_user_id: int | None = None) -> int:
     clauses = [
         Notification.is_read.is_(False),
+        Notification.dismissed_at.is_(None),
         _admin_inbox_visibility_clause(),
     ]
     if admin_user_id is not None:
@@ -111,35 +136,59 @@ def mark_all_read_admin_inbox(db: Session, *, admin_user_id: int | None = None) 
     return result.rowcount
 
 
-def delete_read_for_user(db: Session, user_id: int) -> int:
+def dismiss_read_for_user(db: Session, user_id: int) -> int:
+    """Soft-clear read notifications from the inbox (rows retained for audit)."""
+    now = datetime.now(timezone.utc)
     result = db.execute(
-        delete(Notification).where(
+        update(Notification)
+        .where(
             Notification.user_id == user_id,
             Notification.is_read.is_(True),
+            Notification.dismissed_at.is_(None),
         )
+        .values(dismissed_at=now)
     )
     db.commit()
-    return result.rowcount
+    return result.rowcount or 0
+
+
+def delete_read_for_user(db: Session, user_id: int) -> int:
+    """Backward-compatible alias: soft-dismiss read inbox rows (no hard delete)."""
+    return dismiss_read_for_user(db, user_id)
 
 
 def delete_all_read(db: Session) -> int:
-    result = db.execute(delete(Notification).where(Notification.is_read.is_(True)))
+    """Soft-dismiss all read notifications (audit rows retained)."""
+    now = datetime.now(timezone.utc)
+    result = db.execute(
+        update(Notification)
+        .where(Notification.is_read.is_(True), Notification.dismissed_at.is_(None))
+        .values(dismissed_at=now)
+    )
     db.commit()
-    return result.rowcount
+    return result.rowcount or 0
 
 
-def delete_read_admin_inbox(db: Session, *, admin_user_id: int | None = None) -> int:
+def dismiss_read_admin_inbox(db: Session, *, admin_user_id: int | None = None) -> int:
+    """Soft-clear read admin-inbox alerts for one admin (or all admins)."""
+    now = datetime.now(timezone.utc)
     clauses = [
         Notification.is_read.is_(True),
+        Notification.dismissed_at.is_(None),
         _admin_inbox_visibility_clause(),
     ]
     if admin_user_id is not None:
         clauses.append(Notification.user_id == int(admin_user_id))
     else:
         clauses.append(Notification.user_id.in_(_admin_user_ids_subquery()))
-    result = db.execute(delete(Notification).where(*clauses))
+    result = db.execute(update(Notification).where(*clauses).values(dismissed_at=now))
     db.commit()
-    return result.rowcount
+    return result.rowcount or 0
+
+
+def delete_read_admin_inbox(db: Session, *, admin_user_id: int | None = None) -> int:
+    """Backward-compatible alias: soft-dismiss read admin inbox rows."""
+    return dismiss_read_admin_inbox(db, admin_user_id=admin_user_id)
 
 
 def delete_practice_eval_spam(db: Session, user_id: int) -> int:
@@ -292,7 +341,7 @@ def list_for_admin_inbox(
 ) -> list[Notification]:
     """Notifications for one Admin account (not other admins' copies, not member inboxes)."""
     purge_admin_inbox_noise(db)
-    clauses = [_admin_inbox_visibility_clause()]
+    clauses = [_admin_inbox_visibility_clause(), _visible_inbox_clause()]
     if admin_user_id is not None:
         clauses.append(Notification.user_id == int(admin_user_id))
     else:

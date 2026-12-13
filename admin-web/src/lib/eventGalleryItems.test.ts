@@ -7,6 +7,8 @@ function asset(partial: Partial<MediaAsset> & Pick<MediaAsset, 'id' | 'fileName'
   return {
     fileType: isVideo ? 'video' : 'image',
     fileUrl: `https://example.test/${partial.fileName}`,
+    originalFileUrl: null,
+    watermarkStatus: null,
     eventName: 'Campus Fair',
     albumName: 'Campus Fair',
     uploaderName: 'Admin',
@@ -24,6 +26,7 @@ function asset(partial: Partial<MediaAsset> & Pick<MediaAsset, 'id' | 'fileName'
     isBestShot: false,
     isPhoto: !isVideo,
     thumbnailUrl: `https://example.test/${partial.fileName}`,
+    originalStreamUrl: null,
     mediaTypeLabel: isVideo ? 'Video' : 'Photo',
     uploaderRoleLabel: 'Admin',
     publishedStatusLabel: 'Not published',

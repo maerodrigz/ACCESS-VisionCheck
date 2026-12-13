@@ -37,38 +37,58 @@ def _infer_coverage_role(primary_task_role: str | None) -> str:
     return "unassigned"
 
 
-def _active_assignments_count(db: Session, member_id: int) -> int:
-    return (
-        db.scalar(
-            select(func.count())
-            .select_from(RequestAssignment)
-            .where(
-                RequestAssignment.member_id == member_id,
-                RequestAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES),
-            )
+def _active_assignments_count(
+    db: Session,
+    member_id: int,
+    *,
+    exclude_request_id: int | None = None,
+) -> int:
+    q = (
+        select(func.count())
+        .select_from(RequestAssignment)
+        .where(
+            RequestAssignment.member_id == member_id,
+            RequestAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES),
         )
-        or 0
     )
+    if exclude_request_id is not None:
+        q = q.where(RequestAssignment.request_id != exclude_request_id)
+    return db.scalar(q) or 0
 
 
-def _has_schedule_conflict(db: Session, member_id: int, event_date: date) -> bool:
-    return (
-        db.scalar(
-            select(func.count())
-            .select_from(RequestAssignment)
-            .join(DocumentationRequest, RequestAssignment.request_id == DocumentationRequest.id)
-            .where(
-                RequestAssignment.member_id == member_id,
-                DocumentationRequest.event_date == event_date,
-                RequestAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES + ("accepted", "in_progress")),
-            )
+def _has_schedule_conflict(
+    db: Session,
+    member_id: int,
+    event_date: date,
+    *,
+    exclude_request_id: int | None = None,
+) -> bool:
+    q = (
+        select(func.count())
+        .select_from(RequestAssignment)
+        .join(DocumentationRequest, RequestAssignment.request_id == DocumentationRequest.id)
+        .where(
+            RequestAssignment.member_id == member_id,
+            DocumentationRequest.event_date == event_date,
+            RequestAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES + ("accepted", "in_progress")),
         )
-        or 0
-    ) > 0
+    )
+    if exclude_request_id is not None:
+        q = q.where(DocumentationRequest.id != exclude_request_id)
+    return (db.scalar(q) or 0) > 0
 
 
-def _availability_level(db: Session, member_id: int, event_date: date, active_count: int) -> str:
-    if _has_schedule_conflict(db, member_id, event_date):
+def _availability_level(
+    db: Session,
+    member_id: int,
+    event_date: date,
+    active_count: int,
+    *,
+    exclude_request_id: int | None = None,
+) -> str:
+    if _has_schedule_conflict(
+        db, member_id, event_date, exclude_request_id=exclude_request_id
+    ):
         return "unavailable"
     if active_count >= 3:
         return "unavailable"
@@ -77,6 +97,38 @@ def _availability_level(db: Session, member_id: int, event_date: date, active_co
     if active_count == 1:
         return "limited"
     return "available"
+
+
+def member_availability_for_request(
+    db: Session,
+    member_id: int,
+    request: DocumentationRequest,
+) -> str:
+    """Availability for assigning onto ``request`` (ignores this request's own rows)."""
+    active_count = _active_assignments_count(
+        db, member_id, exclude_request_id=request.id
+    )
+    return _availability_level(
+        db,
+        member_id,
+        request.event_date,
+        active_count,
+        exclude_request_id=request.id,
+    )
+
+
+def assert_member_available_for_request(
+    db: Session,
+    member_id: int,
+    request: DocumentationRequest,
+) -> None:
+    """Raise ``ValueError`` when the member is unavailable for this request/date."""
+    level = member_availability_for_request(db, member_id, request)
+    if level == "unavailable":
+        raise ValueError(
+            "Selected member is unavailable for this event date "
+            "(schedule conflict or too many active assignments)."
+        )
 
 
 def _member_performance_score(db: Session, user: User) -> tuple[float, str]:

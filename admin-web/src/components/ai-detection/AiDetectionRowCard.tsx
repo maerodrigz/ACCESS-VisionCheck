@@ -2,7 +2,7 @@ import type { AiDetectionRow } from '../../api/media'
 import { adminIntegrityPreviewUrl } from '../../api/media'
 import { formatScannedDate, isProbeSmokeTestRow, isVideoDetectionRow } from '../../lib/aiDetection'
 import { MediaPreviewContent } from '../media-library/MediaPreviewContent'
-import { AiProbability, ReviewStatusBadge, RiskBadge } from './Badges'
+import { AiProbability, DetectionOutcomeBadge, ReviewStatusBadge } from './Badges'
 
 interface Props {
   row: AiDetectionRow
@@ -58,7 +58,7 @@ export function AiDetectionRowCard({ row, showFormat = true, onDetails }: Props)
           {row.member_name} · Scanned {formatScannedDate(row.scanned_at)}
         </p>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <RiskBadge label={row.ai_label} />
+          <DetectionOutcomeBadge label={row.ai_label} row={row} />
           <AiProbability label={row.ai_label} probability={row.ai_probability} />
         </div>
       </div>

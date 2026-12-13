@@ -1,12 +1,12 @@
 /// User-facing copy for mobile sign-up flows (plain punctuation, no em dashes).
 abstract final class MobileRegistrationCopy {
-  static const choiceTitle = 'Welcome Back!';
+  static const choiceTitle = 'Welcome!';
   static const choiceSubtitle = 'Join ACCESS VisionCheck and start your journey!';
   static const choiceBody =
       'Members join as student media. Requestors are faculty, staff, or organizations '
       'that need documentation services.';
 
-  static const memberTitle = 'Welcome Back!';
+  static const memberTitle = 'Welcome!';
   static const memberSubtitle = 'Join ACCESS VisionCheck and start your journey!';
 
   static const requestorTypeTitle = 'Welcome Back!';

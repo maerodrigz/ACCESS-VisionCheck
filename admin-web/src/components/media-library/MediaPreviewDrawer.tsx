@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Calendar, FileText, FolderOpen } from 'lucide-react'
 import { AdminDrawer } from '../AdminDrawer'
@@ -7,6 +7,7 @@ import { MediaPipelineLinks } from '../AdminCrossLinks'
 import { documentationRequestUrl, eventCalendarUrl, memberPortfolioUrl } from '../../lib/adminCrossLinks'
 import { canPublishToFacebook, type MediaAsset } from '../../lib/mediaLibrary'
 import { facebookPostUrl } from '../../lib/facebookShare'
+import { retryMediaWatermark } from '../../api/watermark'
 import { MediaPreviewContent } from './MediaPreviewContent'
 
 interface Props {
@@ -21,6 +22,7 @@ interface Props {
   onDelete: () => void
   onToggleBestShot: () => void
   onPublishFacebook: () => void
+  onWatermarkRetried?: () => void | Promise<void>
 }
 
 export function MediaPreviewDrawer({
@@ -35,13 +37,34 @@ export function MediaPreviewDrawer({
   onDelete,
   onToggleBestShot,
   onPublishFacebook,
+  onWatermarkRetried,
 }: Props) {
+  const [retryingWm, setRetryingWm] = useState(false)
+  const [wmMessage, setWmMessage] = useState<string | null>(null)
+
   if (!item) return null
   const m = item
   const isEventDoc = m.mediaCategory === 'event_documentation'
   const isMemberEval = m.mediaCategory === 'member_evaluation'
   const canPublish = canPublishToFacebook(m)
   const facebookViewUrl = facebookPostUrl(m.facebookPostId)
+  const canViewOriginal = isEventDoc && !m.isVideo && Boolean(m.originalStreamUrl)
+  const canRetryWatermark =
+    isAdmin && isEventDoc && !m.isVideo && (m.watermarkStatus === 'failed' || m.watermarkStatus === 'pending')
+
+  async function handleRetryWatermark() {
+    setRetryingWm(true)
+    setWmMessage(null)
+    try {
+      const result = await retryMediaWatermark(m.id)
+      setWmMessage(`Watermark status: ${result.watermark_status ?? 'unknown'}`)
+      await onWatermarkRetried?.()
+    } catch (e) {
+      setWmMessage(e instanceof Error ? e.message : 'Watermark retry failed')
+    } finally {
+      setRetryingWm(false)
+    }
+  }
 
   return (
     <AdminDrawer
@@ -106,6 +129,12 @@ export function MediaPreviewDrawer({
             <InfoRow label="File type" value={m.mediaTypeLabel} />
             <InfoRow label="Resolution" value={m.resolutionLabel} />
             <InfoRow label="File size" value={m.estimatedFileSize} />
+            {isEventDoc && !m.isVideo ? (
+              <InfoRow label="Watermark" value={m.watermarkStatus ?? 'n/a'} />
+            ) : null}
+            {wmMessage ? (
+              <p className="mt-1 text-xs text-[var(--color-text-secondary)]">{wmMessage}</p>
+            ) : null}
           </Section>
 
           <Section title="Uploader">
@@ -175,11 +204,28 @@ export function MediaPreviewDrawer({
 
           <div className="mt-5 flex flex-wrap gap-2">
             <ActionBtn label="Download" onClick={onDownload} />
+            {canViewOriginal && m.originalStreamUrl ? (
+              <a
+                href={m.originalStreamUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-white px-3 py-2 text-xs font-bold text-[var(--color-text-primary)] hover:bg-[var(--color-surface-muted)]"
+              >
+                View Original
+              </a>
+            ) : null}
             {isEventDoc && (
               <ActionBtn label="Move to Album" onClick={onMoveToAlbum} icon={<FolderOpen size={14} />} />
             )}
             {isAdmin && (
               <>
+                {canRetryWatermark ? (
+                  <ActionBtn
+                    label={retryingWm ? 'Retrying watermark…' : 'Retry watermark'}
+                    onClick={() => void handleRetryWatermark()}
+                    disabled={retryingWm}
+                  />
+                ) : null}
                 {isEventDoc && (
                   <ActionBtn
                     label={m.isBestShot ? 'Remove best pick' : 'Mark as best pick'}

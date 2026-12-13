@@ -3,12 +3,11 @@ import type { AiDetectionRow } from '../../api/media'
 import {
   type CameraFileDisplayRow,
   cameraFileDisplayRows,
-  detectorAiRiskBand,
+  detectorAiDetectionStatusDisplay,
   detectorDisplayName,
   integrityReviewTriggerLines,
   probeRawPFakePercent,
   supplementalExifFieldRows,
-  visualAiRiskColor,
 } from '../../lib/reviewScanPresentation'
 
 function SectionHeading({ children, withTopRule }: { children: ReactNode; withTopRule?: boolean }) {
@@ -49,10 +48,7 @@ function DetailCells({ label, value, divider }: { label: string; value: ReactNod
 export function ReviewScanTechnicalDetails({ row }: { row: AiDetectionRow }) {
   const meta = row.exif_metadata
   const pFake = probeRawPFakePercent(row)
-  const band = detectorAiRiskBand(row)
-  const riskLevel = meta?.visual_risk_level
-    ? String(meta.visual_risk_level)
-    : band.charAt(0) + band.slice(1).toLowerCase()
+  const detectionStatus = detectorAiDetectionStatusDisplay(row)
   const cameraRows = cameraFileDisplayRows(meta)
   const extraExif = supplementalExifFieldRows(meta)
   const policyOutcome = meta?.provenance_policy_outcome
@@ -67,15 +63,15 @@ export function ReviewScanTechnicalDetails({ row }: { row: AiDetectionRow }) {
       <DetailCells label="Detector" value={detectorDisplayName(row)} />
       <DetailCells label="P(fake)" value={pFake ?? 'N/A'} divider />
       <DetailCells
-        label="Risk level"
+        label="Detection Status"
         value={
           <span className="inline-flex items-center justify-end gap-1.5">
             <span
               className="h-2 w-2 shrink-0 rounded-full"
-              style={{ backgroundColor: visualAiRiskColor(band) }}
+              style={{ backgroundColor: detectionStatus.color }}
               aria-hidden
             />
-            {riskLevel}
+            {detectionStatus.label}
           </span>
         }
         divider
@@ -96,7 +92,7 @@ export function ReviewScanTechnicalDetails({ row }: { row: AiDetectionRow }) {
       (meta.camera_provenance_strength ?? '').toLowerCase() === 'partial' ? (
         <p className="col-span-2 mt-1 text-[10px] leading-snug text-[var(--color-text-muted)]">
           Recording or container metadata may be present without full device identity. This supports
-          provenance review and is separate from automated AI-generation risk.
+          provenance review and is separate from the automated AI detection result.
         </p>
       ) : null}
 

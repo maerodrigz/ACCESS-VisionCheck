@@ -614,6 +614,7 @@ def upgrade_notification_schema() -> None:
             "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS priority VARCHAR(20) NOT NULL DEFAULT 'normal'",
             "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS action_type VARCHAR(40)",
             "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS action_ref_id INTEGER",
+            "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS dismissed_at TIMESTAMPTZ",
         ):
             conn.execute(text(stmt))
 
@@ -666,8 +667,14 @@ def main() -> None:
     upgrade_media_files_file_url_text()
     upgrade_media_files_evaluation_file_hash()
     from app.migrations.submission_chains_phase1 import upgrade_submission_chains_phase1
+    from app.migrations.watermark_feature import upgrade_watermark_feature
 
     upgrade_submission_chains_phase1(engine)
+    try:
+        upgrade_watermark_feature(engine)
+    except Exception as exc:
+        # SQLite test DBs rely on create_all; Postgres gets ALTER/CREATE IF NOT EXISTS.
+        print(f"  -> watermark_feature migration note: {exc}")
 
     db = SessionLocal()
     try:

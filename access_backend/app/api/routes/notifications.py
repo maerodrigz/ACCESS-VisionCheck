@@ -132,7 +132,8 @@ def mark_all_read(db: Session = Depends(get_db), current_user: User = Depends(re
 
 @router.delete("/read", response_model=MessageResponse)
 def clear_read_notifications(db: Session = Depends(get_db), current_user: User = Depends(require_approved)):
-    count = notification_crud.delete_read_for_user(db, current_user.id)
+    """Soft-clear read inbox rows for the current user (audit rows retained)."""
+    count = notification_crud.dismiss_read_for_user(db, current_user.id)
     return MessageResponse(message=f"Cleared {count} read notifications")
 
 

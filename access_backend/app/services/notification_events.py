@@ -78,10 +78,11 @@ def notify_admins(
 def notify_documentation_request_submitted(db: Session, request_id: int, title: str, requester: str) -> None:
     if not settings_crud.is_notification_enabled(db, "notify_new_documentation_request"):
         return
+    actor = (requester or "").strip() or "A requestor"
     notify_admins(
         db,
-        title="New documentation request",
-        message=f'{requester} submitted "{title}" for review.',
+        title=f"{actor} submitted a documentation request",
+        message=f'"{title}" is waiting for review.',
         category="documentation_request",
         priority="high",
         action_type="view_request",
@@ -100,11 +101,12 @@ def notify_documentation_request_resubmitted(
 ) -> None:
     if not settings_crud.is_notification_enabled(db, "notify_new_documentation_request"):
         return
+    actor = (requester or "").strip() or "A requestor"
     notify_admins(
         db,
-        title="Documentation request resubmitted",
+        title=f"{actor} resubmitted a documentation request",
         message=(
-            f'{requester} rescheduled "{title}" to {event_date} '
+            f'"{title}" was rescheduled to {event_date} '
             f'(previously {previous_status}). Admin review is required.'
         ),
         category="documentation_request",
@@ -213,13 +215,16 @@ def notify_assignment_declined(
     requestor_id: int | None = None,
     request_id: int | None = None,
 ) -> None:
+    actor = (member_name or "").strip() or "A member"
+    role_label = role.replace("_", " ").title()
+    reason_text = (reason or "").strip()
+    description = f'{role_label} assignment for "{event_title}".'
+    if reason_text:
+        description = f"{description} Reason: {reason_text}"
     notify_admins(
         db,
-        title="Assignment declined",
-        message=(
-            f'{member_name} declined the {role.replace("_", " ").title()} assignment '
-            f'for "{event_title}". Reason: {reason}'
-        ),
+        title=f"{actor} declined an assignment",
+        message=description,
         category="task_assignment",
         priority="high",
         action_type="view_task",
@@ -245,13 +250,12 @@ def notify_assignment_completed(
     event_title: str,
     role: str,
 ) -> None:
+    actor = (member_name or "").strip() or "A member"
+    role_label = role.replace("_", " ").title()
     notify_admins(
         db,
-        title="Assignment completed",
-        message=(
-            f'{member_name} completed the {role.replace("_", " ").title()} assignment '
-            f'for "{event_title}".'
-        ),
+        title=f"{actor} completed an assignment",
+        message=f'{role_label} assignment for "{event_title}".',
         category="task_assignment",
         priority="normal",
         action_type="view_task",
@@ -350,12 +354,13 @@ def notify_requestor_coverage_accepted(
 ) -> None:
     if not settings_crud.is_notification_enabled(db, "notify_new_documentation_assignment"):
         return
+    actor = (member_name or "").strip() or "A member"
     role_label = role.replace("_", " ").title()
     notify_user(
         db,
         requestor_id,
-        title="Coverage confirmed",
-        message=f'{member_name} accepted the {role_label} role for "{event_title}".',
+        title=f"{actor} accepted an assignment",
+        message=f'{role_label} assignment for "{event_title}".',
         category="documentation_request",
         priority="normal",
         action_type="view_request",
@@ -374,14 +379,15 @@ def notify_requestor_coverage_declined(
 ) -> None:
     if not settings_crud.is_notification_enabled(db, "notify_new_documentation_assignment"):
         return
+    actor = (member_name or "").strip() or "A member"
     role_label = role.replace("_", " ").title()
     preview = (reason or "").strip() or "No reason given"
     notify_user(
         db,
         requestor_id,
-        title="Coverage declined",
+        title=f"{actor} declined an assignment",
         message=(
-            f'{member_name} declined the {role_label} role for "{event_title}". '
+            f'{role_label} assignment for "{event_title}". '
             f"Reason: {preview}"
         ),
         category="documentation_request",
@@ -511,10 +517,11 @@ def notify_media_uploaded(db: Session, media_id: int, file_name: str, uploader: 
     """Reserved for event-documentation uploads that need admin review — not member practice evals."""
     if not settings_crud.is_notification_enabled(db, "notify_system_alerts"):
         return
+    actor = (uploader or "").strip() or "A member"
     notify_admins(
         db,
-        title="New media uploaded",
-        message=f'{uploader} uploaded "{file_name}" for review.',
+        title=f"{actor} uploaded event documentation",
+        message=f'File "{file_name}" is ready for review.',
         category="media_evaluation",
         priority="normal",
         action_type="review_media",

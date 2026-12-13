@@ -53,7 +53,7 @@ export function ExifMetadataPanel({ metadata }: Props) {
               {metadata.visual_ai_probability != null
                 ? `${Math.round(metadata.visual_ai_probability * 100)}%`
                 : 'N/A'}
-              {metadata.visual_risk_level ? ` (${metadata.visual_risk_level})` : ''}
+              {metadata.visual_risk_level ? ` (stored: ${metadata.visual_risk_level})` : ''}
             </dd>
           </div>
           <div className="rounded-lg border border-[var(--color-border)] px-2.5 py-1.5">

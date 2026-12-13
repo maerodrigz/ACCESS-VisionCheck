@@ -12,19 +12,21 @@ import {
 import type { AiDetectionRow, AiReviewHistoryEntry, ReviewStatus } from '../../api/media'
 import { adminIntegrityPreviewUrl, isVideoMediaPath } from '../../api/media'
 import { MediaPreviewContent } from '../media-library/MediaPreviewContent'
-import { formatScannedDate } from '../../lib/aiDetection'
+import {
+  aiDetectionOutcomeColor,
+  formatScannedDate,
+  resolveAiDetectionOutcome,
+} from '../../lib/aiDetection'
 import {
   adminDecisionDisplay,
   aiContentCheckExplanation,
-  detectorAiRiskBand,
-  detectorAiRiskSummaryLabel,
+  detectorAiDetectionSummaryLabel,
   detectorAiScoreLabel,
   integrityNeedsAdminAction,
   INTEGRITY_AI_DISCLAIMER,
   mediaSourceCheckExplanation,
   reviewDecisionExplanation,
   sourceVerificationDisplay,
-  visualAiRiskColor,
   whyThisResultExplanation,
 } from '../../lib/reviewScanPresentation'
 import { ReviewScanTechnicalDetails } from './ReviewScanTechnicalDetails'
@@ -277,8 +279,8 @@ export function AiReviewModal({ row, onClose, onSaved, onOpenRelatedMedia }: Pro
     isVideoMediaPath(row.media_url) ||
     row.file_type?.toLowerCase().includes('video') === true
   const needsAdminAction = integrityNeedsAdminAction(row)
-  const detectorBand = detectorAiRiskBand(row)
-  const detectorRiskColor = visualAiRiskColor(detectorBand)
+  const detectionOutcome = resolveAiDetectionOutcome(row)
+  const detectorOutcomeColor = aiDetectionOutcomeColor(detectionOutcome)
   const source = sourceVerificationDisplay(row)
   const adminDecision = adminDecisionDisplay(row.review_status)
   const remarksRequired = REMARKS_REQUIRED_STATUSES.includes(status)
@@ -368,14 +370,14 @@ export function AiReviewModal({ row, onClose, onSaved, onOpenRelatedMedia }: Pro
                       )}
 
                       <div className="space-y-2">
-                        <StatusBlock title="AI Content Check" hint={aiContentCheckExplanation(row)}>
+                        <StatusBlock title="AI Detection Result" hint={aiContentCheckExplanation(row)}>
                           <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-text-primary)]">
                             <span
                               className="h-2 w-2 shrink-0 rounded-full"
-                              style={{ backgroundColor: detectorRiskColor }}
+                              style={{ backgroundColor: detectorOutcomeColor }}
                               aria-hidden
                             />
-                            {detectorAiRiskSummaryLabel(row)}
+                            {detectorAiDetectionSummaryLabel(row)}
                           </p>
                           {aiScoreLabel ? (
                             <p className="mt-1 text-[11px] font-semibold text-[var(--color-text-secondary)]">

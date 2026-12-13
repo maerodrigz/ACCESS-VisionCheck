@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, Loader2 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Loader2 } from 'lucide-react'
 import {
   assignDocumentationTeam,
   assignMemberToRequest,
@@ -40,7 +40,20 @@ interface Props {
   onAssigned: () => void
 }
 
+/** Statuses that lock a member in the UI (accepted coverage). */
 const ACCEPTED_STATUSES = new Set(['accepted', 'in_progress', 'completed'])
+
+/** Active role slots — mirrors backend ACTIVE_ASSIGNMENT_STATUSES. */
+const ACTIVE_ROLE_STATUSES = new Set([
+  'pending_acceptance',
+  'accepted',
+  'in_progress',
+  'assigned',
+])
+
+export function isManageTeamSectionVisible(canManageTeam: boolean): boolean {
+  return canManageTeam
+}
 
 function mapRecommended(rows: Record<string, unknown>[]): RecommendedMember[] {
   return rows.map((r) => ({
@@ -78,6 +91,13 @@ function assignmentStatusLabel(status: string): { label: string; bg: string; tex
   return { label: 'Pending', bg: 'rgba(245,158,11,0.14)', text: '#d97706' }
 }
 
+function hasActiveRole(assignments: RequestAssignmentRow[], role: string): boolean {
+  return assignments.some(
+    (a) =>
+      a.task_role === role && ACTIVE_ROLE_STATUSES.has(a.status.toLowerCase().replace(/\s+/g, '_')),
+  )
+}
+
 export function AssignDocumentationTeamPanel({ item, onAssigned }: Props) {
   const [photographers, setPhotographers] = useState<RecommendedMember[]>([])
   const [videographers, setVideographers] = useState<RecommendedMember[]>([])
@@ -88,9 +108,6 @@ export function AssignDocumentationTeamPanel({ item, onAssigned }: Props) {
   const [photographerId, setPhotographerId] = useState<number | ''>('')
   const [videographerId, setVideographerId] = useState<number | ''>('')
   const [showConfirm, setShowConfirm] = useState(false)
-  const [replacementFor, setReplacementFor] = useState<RequestAssignmentRow | null>(null)
-  const [manageOpen, setManageOpen] = useState(false)
-  const manageInitialized = useRef(false)
 
   const isTeamLocked =
     item.displayStatus === 'completed' || item.displayStatus === 'archived'
@@ -119,14 +136,9 @@ export function AssignDocumentationTeamPanel({ item, onAssigned }: Props) {
         ])
         setPhotographers(mapRecommended(photoRec))
         setVideographers(mapRecommended(videoRec))
-        if (!manageInitialized.current) {
-          manageInitialized.current = true
-          setManageOpen(mapped.length === 0)
-        }
       } else {
         setPhotographers([])
         setVideographers([])
-        setManageOpen(false)
       }
     } catch (e) {
       setError(
@@ -153,8 +165,21 @@ export function AssignDocumentationTeamPanel({ item, onAssigned }: Props) {
     () => assignments.find((a) => a.task_role === 'videographer' && a.status === 'declined'),
     [assignments],
   )
+  const photoRoleFilled = useMemo(
+    () => hasActiveRole(assignments, 'photographer'),
+    [assignments],
+  )
+  const videoRoleFilled = useMemo(
+    () => hasActiveRole(assignments, 'videographer'),
+    [assignments],
+  )
   const acceptedIds = useMemo(
-    () => new Set(assignments.filter((a) => ACCEPTED_STATUSES.has(a.status.toLowerCase())).map((a) => a.member_id)),
+    () =>
+      new Set(
+        assignments
+          .filter((a) => ACCEPTED_STATUSES.has(a.status.toLowerCase()))
+          .map((a) => a.member_id),
+      ),
     [assignments],
   )
   const assignedIds = useMemo(() => new Set(assignments.map((a) => a.member_id)), [assignments])
@@ -163,6 +188,10 @@ export function AssignDocumentationTeamPanel({ item, onAssigned }: Props) {
   const selectedVideographer = videographers.find((m) => m.member_id === videographerId)
 
   async function confirmAssignment() {
+    if (photographerId !== '' && videographerId !== '' && photographerId === videographerId) {
+      setError('Photographer and videographer must be different members.')
+      return
+    }
     setSubmitting(true)
     setError(null)
     try {
@@ -170,13 +199,17 @@ export function AssignDocumentationTeamPanel({ item, onAssigned }: Props) {
         await assignDocumentationTeam(item.id, {
           photographer_id: photographerId === '' ? undefined : photographerId,
           videographer_id: videographerId === '' ? undefined : videographerId,
-          replaces_assignment_id: replacementFor?.id,
+          ...(photographerId !== '' && declinedPhotographer && !photoRoleFilled
+            ? { replaces_photographer_assignment_id: declinedPhotographer.id }
+            : {}),
+          ...(videographerId !== '' && declinedVideographer && !videoRoleFilled
+            ? { replaces_videographer_assignment_id: declinedVideographer.id }
+            : {}),
         })
       }
       setShowConfirm(false)
       setPhotographerId('')
       setVideographerId('')
-      setReplacementFor(null)
       await load()
       onAssigned()
     } catch (e) {
@@ -193,6 +226,7 @@ export function AssignDocumentationTeamPanel({ item, onAssigned }: Props) {
       await assignMemberToRequest(item.id, {
         member_id: memberId,
         task_role: row.task_role,
+        replaces_assignment_id: row.id,
       })
       await load()
       onAssigned()
@@ -229,7 +263,7 @@ export function AssignDocumentationTeamPanel({ item, onAssigned }: Props) {
             ? 'Archived request. Coverage team is read-only.'
             : isTeamLocked
               ? 'Coverage team for this completed request. Assignments are read-only.'
-              : 'Members must accept before coverage is confirmed.'}
+              : 'Members must accept before coverage is confirmed. One active photographer and one active videographer per request.'}
         </p>
         {assignments.length === 0 ? (
           <p className="mt-3 text-sm text-[var(--color-text-secondary)]">No members assigned yet.</p>
@@ -238,9 +272,14 @@ export function AssignDocumentationTeamPanel({ item, onAssigned }: Props) {
             {assignments.map((a) => {
               const tone = assignmentStatusLabel(a.status)
               return (
-                <li key={a.id} className="flex flex-wrap items-start justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
+                <li
+                  key={a.id}
+                  className="flex flex-wrap items-start justify-between gap-2 py-2.5 first:pt-0 last:pb-0"
+                >
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[var(--color-text-primary)]">{a.member_name}</p>
+                    <p className="text-sm font-semibold text-[var(--color-text-primary)]">
+                      {a.member_name}
+                    </p>
                     <div className="mt-0.5">
                       <RoleLabel role={a.task_role} />
                     </div>
@@ -264,7 +303,9 @@ export function AssignDocumentationTeamPanel({ item, onAssigned }: Props) {
                       <ReplacementBlock
                         role={a.task_role}
                         declined={a}
-                        recommendations={a.task_role === 'photographer' ? photographers : videographers}
+                        recommendations={
+                          a.task_role === 'photographer' ? photographers : videographers
+                        }
                         onAssign={(memberId) => void assignReplacement(a, memberId)}
                         submitting={submitting}
                       />
@@ -278,113 +319,120 @@ export function AssignDocumentationTeamPanel({ item, onAssigned }: Props) {
       </section>
 
       {error ? (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>
+        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          {error}
+        </div>
       ) : null}
 
-      {canManageTeam ? (
-        <section className="rounded-xl border border-[var(--color-border)] bg-white">
-          <button
-            type="button"
-            className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left"
-            onClick={() => setManageOpen((open) => !open)}
-            aria-expanded={manageOpen}
-          >
-            <div>
-              <h3 className="text-sm font-bold text-[var(--color-text-primary)]">Manage Team</h3>
-              <p className="text-[11px] text-[var(--color-text-secondary)]">
-                Recommended members. Accepted assignments are not replaced automatically.
-              </p>
-            </div>
-            <ChevronDown
-              size={18}
-              className={`shrink-0 text-[var(--color-text-secondary)] transition ${manageOpen ? 'rotate-180' : ''}`}
+      {isManageTeamSectionVisible(canManageTeam) ? (
+        <section className="space-y-3 rounded-xl border border-[var(--color-border)] bg-white px-4 py-3">
+          <div>
+            <h3 className="text-sm font-bold text-[var(--color-text-primary)]">Manage Team</h3>
+            <p className="text-[11px] text-[var(--color-text-secondary)]">
+              Recommended members. One active photographer and one active videographer. Accepted
+              assignments are not replaced automatically.
+            </p>
+          </div>
+
+          {photoRoleFilled ? (
+            <p className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 py-2 text-xs text-[var(--color-text-secondary)]">
+              Photographer role is already filled with an active assignment.
+            </p>
+          ) : (
+            <RecommendationList
+              title="Recommended Photographers"
+              members={photographers}
+              selectedId={photographerId}
+              assignedIds={assignedIds}
+              acceptedIds={acceptedIds}
+              lockedIds={
+                videographerId !== '' ? new Set([videographerId, ...acceptedIds]) : acceptedIds
+              }
+              onSelect={(id) => {
+                if (acceptedIds.has(id)) return
+                if (videographerId !== '' && id === videographerId) return
+                setPhotographerId(id)
+              }}
             />
-          </button>
+          )}
 
-          {manageOpen ? (
-            <div className="space-y-3 border-t border-[var(--color-border)] px-4 py-3">
-              <RecommendationList
-                title="Recommended Photographers"
-                members={photographers}
-                selectedId={photographerId}
-                assignedIds={assignedIds}
-                acceptedIds={acceptedIds}
-                onSelect={(id) => {
-                  if (acceptedIds.has(id)) return
-                  setPhotographerId(id)
-                  setReplacementFor(declinedPhotographer ?? null)
-                }}
-              />
+          {videoRoleFilled ? (
+            <p className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 py-2 text-xs text-[var(--color-text-secondary)]">
+              Videographer role is already filled with an active assignment.
+            </p>
+          ) : (
+            <RecommendationList
+              title="Recommended Videographers"
+              members={videographers}
+              selectedId={videographerId}
+              assignedIds={assignedIds}
+              acceptedIds={acceptedIds}
+              lockedIds={
+                photographerId !== '' ? new Set([photographerId, ...acceptedIds]) : acceptedIds
+              }
+              onSelect={(id) => {
+                if (acceptedIds.has(id)) return
+                if (photographerId !== '' && id === photographerId) return
+                setVideographerId(id)
+              }}
+            />
+          )}
 
-              <RecommendationList
-                title="Recommended Videographers"
-                members={videographers}
-                selectedId={videographerId}
-                assignedIds={assignedIds}
-                acceptedIds={acceptedIds}
-                onSelect={(id) => {
-                  if (acceptedIds.has(id)) return
-                  setVideographerId(id)
-                  setReplacementFor(declinedVideographer ?? null)
-                }}
-              />
+          {(photographerId !== '' || videographerId !== '') && !showConfirm ? (
+            <button
+              type="button"
+              className="w-full rounded-xl bg-[var(--color-accent-blue)] px-4 py-2.5 text-sm font-bold text-white"
+              onClick={() => setShowConfirm(true)}
+            >
+              Review & Confirm Assignment
+            </button>
+          ) : null}
 
-              {(photographerId !== '' || videographerId !== '') && !showConfirm ? (
+          {showConfirm ? (
+            <div className="rounded-xl border border-[var(--color-border)] bg-white p-3">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[var(--color-text-secondary)]">
+                Confirm assignment
+              </p>
+              <div className="mt-2 space-y-1 text-sm">
+                {selectedPhotographer ? (
+                  <p>
+                    <span className="font-semibold">Photographer:</span> {selectedPhotographer.name}
+                  </p>
+                ) : null}
+                {selectedVideographer ? (
+                  <p>
+                    <span className="font-semibold">Videographer:</span> {selectedVideographer.name}
+                  </p>
+                ) : null}
+                <p>
+                  <span className="font-semibold">Event:</span> {item.eventTitle}
+                </p>
+                <p>
+                  <span className="font-semibold">Date:</span> {item.eventDateLabel}
+                </p>
+              </div>
+              <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950">
+                Selected members will receive an assignment notification and must accept or decline
+                the assignment.
+              </p>
+              <div className="mt-3 flex gap-2">
                 <button
                   type="button"
-                  className="w-full rounded-xl bg-[var(--color-accent-blue)] px-4 py-2.5 text-sm font-bold text-white"
-                  onClick={() => setShowConfirm(true)}
+                  className="flex-1 rounded-lg border border-[var(--color-border)] px-3 py-2 text-sm font-semibold"
+                  onClick={() => setShowConfirm(false)}
+                  disabled={submitting}
                 >
-                  Review & Confirm Assignment
+                  Cancel
                 </button>
-              ) : null}
-
-              {showConfirm ? (
-                <div className="rounded-xl border border-[var(--color-border)] bg-white p-3">
-                  <p className="text-[11px] font-bold uppercase tracking-wide text-[var(--color-text-secondary)]">
-                    Confirm assignment
-                  </p>
-                  <div className="mt-2 space-y-1 text-sm">
-                    {selectedPhotographer ? (
-                      <p>
-                        <span className="font-semibold">Photographer:</span> {selectedPhotographer.name}
-                      </p>
-                    ) : null}
-                    {selectedVideographer ? (
-                      <p>
-                        <span className="font-semibold">Videographer:</span> {selectedVideographer.name}
-                      </p>
-                    ) : null}
-                    <p>
-                      <span className="font-semibold">Event:</span> {item.eventTitle}
-                    </p>
-                    <p>
-                      <span className="font-semibold">Date:</span> {item.eventDateLabel}
-                    </p>
-                  </div>
-                  <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950">
-                    Selected members will receive an assignment notification and must accept or decline the assignment.
-                  </p>
-                  <div className="mt-3 flex gap-2">
-                    <button
-                      type="button"
-                      className="flex-1 rounded-lg border border-[var(--color-border)] px-3 py-2 text-sm font-semibold"
-                      onClick={() => setShowConfirm(false)}
-                      disabled={submitting}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      className="flex-1 rounded-lg bg-[var(--color-accent-blue)] px-3 py-2 text-sm font-bold text-white"
-                      onClick={() => void confirmAssignment()}
-                      disabled={submitting}
-                    >
-                      {submitting ? 'Confirming…' : 'Confirm Assignment'}
-                    </button>
-                  </div>
-                </div>
-              ) : null}
+                <button
+                  type="button"
+                  className="flex-1 rounded-lg bg-[var(--color-accent-blue)] px-3 py-2 text-sm font-bold text-white"
+                  onClick={() => void confirmAssignment()}
+                  disabled={submitting}
+                >
+                  {submitting ? 'Confirming…' : 'Confirm Assignment'}
+                </button>
+              </div>
             </div>
           ) : null}
         </section>
@@ -399,6 +447,7 @@ function RecommendationList({
   selectedId,
   assignedIds,
   acceptedIds,
+  lockedIds,
   onSelect,
 }: {
   title: string
@@ -406,11 +455,14 @@ function RecommendationList({
   selectedId: number | ''
   assignedIds: Set<number>
   acceptedIds: Set<number>
+  lockedIds: Set<number>
   onSelect: (id: number) => void
 }) {
   return (
     <div>
-      <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[var(--color-text-secondary)]">{title}</p>
+      <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[var(--color-text-secondary)]">
+        {title}
+      </p>
       {members.length === 0 ? (
         <p className="text-sm text-[var(--color-text-secondary)]">No eligible members available.</p>
       ) : (
@@ -418,17 +470,18 @@ function RecommendationList({
           {members.map((m, index) => {
             const selected = selectedId === m.member_id
             const accepted = acceptedIds.has(m.member_id)
+            const locked = lockedIds.has(m.member_id)
             const alreadyAssigned = assignedIds.has(m.member_id)
             return (
               <button
                 key={m.member_id}
                 type="button"
-                disabled={accepted}
+                disabled={locked}
                 onClick={() => onSelect(m.member_id)}
                 className={`w-full rounded-lg border px-3 py-2 text-left transition ${
-                  accepted
+                  locked
                     ? 'cursor-not-allowed border-[var(--color-border)] bg-[var(--color-surface-muted)] opacity-80'
-                      : selected
+                    : selected
                       ? 'border-[var(--color-accent-blue)] bg-[var(--color-accent-blue)]/10 ring-1 ring-[var(--color-accent-blue)]'
                       : 'border-[var(--color-border)] bg-white hover:border-[var(--color-accent-cyan)]'
                 }`}
@@ -462,7 +515,7 @@ function RecommendationList({
                       Selected
                     </span>
                   ) : null}
-                  {accepted ? (
+                  {accepted || locked ? (
                     <span className="text-[10px] font-bold uppercase text-[var(--color-text-secondary)]">
                       Locked
                     </span>
@@ -492,7 +545,11 @@ function ReplacementBlock({
 }) {
   const replacement = recommendations[0]
   if (!replacement) {
-    return <p className="mt-2 text-xs text-[var(--color-text-secondary)]">No replacement candidates available.</p>
+    return (
+      <p className="mt-2 text-xs text-[var(--color-text-secondary)]">
+        No replacement candidates available.
+      </p>
+    )
   }
   return (
     <div className="mt-2 rounded-lg border border-dashed border-[var(--color-border)] px-3 py-2">

@@ -1,5 +1,12 @@
-import type { AiResultLabel, ReviewStatus } from '../../api/media'
-import { aiResultLabelText, reviewStatusLabel } from '../../lib/aiDetection'
+import type { AiDetectionRow, AiResultLabel, ReviewStatus } from '../../api/media'
+import {
+  aiDetectionOutcomeColor,
+  aiDetectionOutcomeFromLabel,
+  aiDetectionOutcomeLabel,
+  aiResultLabelText,
+  resolveAiDetectionOutcome,
+  reviewStatusLabel,
+} from '../../lib/aiDetection'
 
 const aiColors: Record<AiResultLabel, string> = {
   human: 'var(--color-success)',
@@ -20,13 +27,6 @@ const reviewColors: Record<ReviewStatus, string> = {
   automated_low_ai_risk: 'var(--color-success)',
 }
 
-const riskLabels: Record<AiResultLabel, string> = {
-  human: 'Low Risk',
-  suspicious: 'Suspicious',
-  ai_generated: 'High Risk',
-  pending: 'Pending Scan',
-}
-
 function tint(color: string, pct = 14) {
   return `color-mix(in srgb, ${color} ${pct}%, transparent)`
 }
@@ -43,17 +43,30 @@ export function AiResultBadge({ label }: { label: AiResultLabel }) {
   )
 }
 
-export function RiskBadge({ label }: { label: AiResultLabel }) {
-  const color = aiColors[label]
+/** List-card detection outcome from stable internal fields (ai_label + visual_risk_level). */
+export function DetectionOutcomeBadge({
+  label,
+  row,
+}: {
+  label: AiResultLabel
+  row?: Pick<AiDetectionRow, 'ai_label' | 'exif_metadata'>
+}) {
+  const outcome = row ? resolveAiDetectionOutcome(row) : aiDetectionOutcomeFromLabel(label)
+  const color = aiDetectionOutcomeColor(outcome)
   return (
     <span
       className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold"
       style={{ backgroundColor: tint(color), color }}
     >
       <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: color }} />
-      {riskLabels[label]}
+      {aiDetectionOutcomeLabel(outcome)}
     </span>
   )
+}
+
+/** @deprecated Prefer DetectionOutcomeBadge */
+export function RiskBadge({ label }: { label: AiResultLabel }) {
+  return <DetectionOutcomeBadge label={label} />
 }
 
 export function AiProbability({

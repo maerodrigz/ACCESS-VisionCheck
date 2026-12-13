@@ -28,6 +28,7 @@ from app.api.routes import (
     tasks,
     users,
     ai_assist,
+    watermark,
 )
 
 api_router = APIRouter(prefix='/api')
@@ -59,3 +60,4 @@ api_router.include_router(feedback.router)
 api_router.include_router(facebook.router)
 api_router.include_router(archives.router)
 api_router.include_router(ai_assist.router)
+api_router.include_router(watermark.router)

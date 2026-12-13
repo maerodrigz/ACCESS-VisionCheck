@@ -1059,6 +1059,9 @@ export function MediaLibraryPage() {
           onDelete={() => requestDeleteItem(previewItem)}
           onToggleBestShot={() => handleToggleBestShot(previewItem)}
           onPublishFacebook={() => openPublishModal([previewItem])}
+          onWatermarkRetried={async () => {
+            await load()
+          }}
         />
       )}
 

@@ -69,10 +69,10 @@ void main() {
     await tester.pump();
 
     expect(find.text('Evaluation Report'), findsOneWidget);
-    expect(find.text('Pending Verification'), findsWidgets);
+    expect(find.text('Requires Manual Review'), findsWidgets);
     expect(find.text('Admin Review'), findsOneWidget);
     expect(find.text('Integrity status'), findsOneWidget);
-    expect(find.text('AI Risk'), findsOneWidget);
+    expect(find.text('AI Detection'), findsOneWidget);
     expect(find.text('Source Provenance'), findsOneWidget);
     expect(find.text('Partially Verified'), findsOneWidget);
     expect(find.text('Review decision'), findsNothing);
@@ -137,7 +137,7 @@ void main() {
 
     expect(find.text('Practice walkthrough'), findsOneWidget);
     expect(find.text('Video'), findsWidgets);
-    expect(find.text('Pending Verification'), findsWidgets);
+    expect(find.text('Requires Manual Review'), findsWidgets);
     expect(find.text('Play Video'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -205,7 +205,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Phase 2 pending shows N/A score and Pending Verification',
+  testWidgets('Phase 2 pending shows N/A score and Requires Manual Review',
       (tester) async {
     tester.view.physicalSize = const Size(360, 740);
     tester.view.devicePixelRatio = 1.0;
@@ -227,12 +227,12 @@ void main() {
     expect(find.text('Overall Quality Score'), findsOneWidget);
     expect(find.text('Score pending review'), findsOneWidget);
     expect(find.text('Admin Review'), findsOneWidget);
-    expect(find.text('Pending Verification'), findsWidgets);
+    expect(find.text('Requires Manual Review'), findsWidgets);
     expect(find.textContaining('XP pending'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Phase 2 rejected shows Rejected and XP not awarded', (tester) async {
+  testWidgets('Phase 2 confirmed AI shows AI Detected and XP not awarded', (tester) async {
     final parsed = PhotoEvaluationResult(
       criteria: const [],
       overallScore: 2.0,
@@ -243,6 +243,7 @@ void main() {
       aiDetection: const AiDetectionResult(
         verdict: 'ai_generated',
         confidence: 0.99,
+        riskLevel: 'high',
         isFinal: true,
         detail: '',
       ),
@@ -258,7 +259,7 @@ void main() {
         home: EvaluationReportScreen(
           evaluation: Evaluation(
             id: 'MED-201',
-            title: 'Rejected shot',
+            title: 'AI Detected shot',
             score: 0.4,
             composition: '',
             lighting: '',
@@ -274,7 +275,9 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('Rejected'), findsWidgets);
+    expect(find.text('AI Detected'), findsWidgets);
+    expect(find.text('Pending Verification'), findsNothing);
+    expect(find.text('High AI Risk'), findsNothing);
     expect(find.text('XP not awarded for this submission.'), findsOneWidget);
     expect(find.text('Review decision'), findsNothing);
     expect(find.text('Admin Review'), findsOneWidget);
@@ -438,7 +441,7 @@ void main() {
       adminReviewStatus: reviewStatus,
       evaluationResult: parsed,
     );
-    expect(reportDecision.statusTitle, 'Pending Administrator Review');
-    expect(check.statusLabel, 'Under Review');
+    expect(reportDecision.statusTitle, 'Requires Manual Review');
+    expect(check.statusLabel, 'Requires Manual Review');
   });
 }

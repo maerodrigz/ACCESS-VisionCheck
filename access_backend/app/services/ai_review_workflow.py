@@ -243,6 +243,9 @@ def history_to_json(h: AiReviewHistory, reviewer_name: str | None = None) -> dic
 
 # PROBE low risk: persisted review_status string (VARCHAR, no migration). Not human verification.
 PROBE_LOW_RISK_REVIEW_STATUS = "automated_low_ai_risk"
+# High / ai_generated: auto-classified as AI Detected (no admin wait). Reuses the same
+# VARCHAR used for admin-confirmed AI; automated rows keep reviewed_by_admin=False.
+AUTOMATED_AI_DETECTED_REVIEW_STATUS = "confirmed_ai_generated"
 
 
 def _is_probe_ai_detection(ai_detection: dict | None) -> bool:
@@ -257,38 +260,48 @@ def _is_waverep_ai_detection(ai_detection: dict | None) -> bool:
     return str(ai_detection.get("detector_backend", "")).strip().lower() == "waverep_g4"
 
 
+def _is_high_ai_detection(detection_result: str, ai_detection: dict | None) -> bool:
+    """True when existing detector thresholds already classify as AI-generated / high risk."""
+    label = (detection_result or "").strip().lower()
+    risk = str((ai_detection or {}).get("risk_level", "")).strip().lower()
+    if risk == "high":
+        return True
+    return label in ("ai_generated", "ai") or "generated" in label
+
+
 def initial_review_status(
     detection_result: str,
     ai_probability: float,
     *,
     ai_detection: dict | None = None,
 ) -> str:
-    """Set fair initial status after automated scan — never auto-reject."""
+    """Set fair initial status after automated scan.
+
+    High AI / ai_generated auto-classifies as AI Detected (confirmed_ai_generated).
+    Suspicious / inconclusive stays needs_further_review for admin verification.
+    Low AI auto-clears without inventing new probability thresholds.
+    """
     from app.services.ai_authenticity_detector import SUSPICIOUS_THRESHOLD
 
     if _is_waverep_ai_detection(ai_detection):
         if ai_detection.get("waverep_analysis_unavailable") or ai_detection.get("requires_review") is True:
-            risk = str(ai_detection.get("risk_level", "")).lower()
-            label = (detection_result or "").lower()
-            if risk == "high" or label in ("ai_generated", "ai") or "generated" in label:
-                return "pending_review"
+            if _is_high_ai_detection(detection_result, ai_detection):
+                return AUTOMATED_AI_DETECTED_REVIEW_STATUS
             return "needs_further_review"
         return PROBE_LOW_RISK_REVIEW_STATUS
 
     if _is_probe_ai_detection(ai_detection):
         if ai_detection.get("requires_review") is True:
-            risk = str(ai_detection.get("risk_level", "")).lower()
-            label = (detection_result or "").lower()
-            if risk == "high" or label in ("ai_generated", "ai") or "generated" in label:
-                return "pending_review"
+            if _is_high_ai_detection(detection_result, ai_detection):
+                return AUTOMATED_AI_DETECTED_REVIEW_STATUS
             return "needs_further_review"
         return PROBE_LOW_RISK_REVIEW_STATUS
 
     label = (detection_result or "").lower()
     if label == "suspicious":
         return "needs_further_review"
-    if label in ("ai_generated", "ai") or "generated" in label:
-        return "pending_review"
+    if _is_high_ai_detection(detection_result, ai_detection):
+        return AUTOMATED_AI_DETECTED_REVIEW_STATUS
     # Human/authentic scans below the suspicious threshold auto-clear — same bar as the member app.
     if ai_probability >= SUSPICIOUS_THRESHOLD:
         return "needs_further_review"

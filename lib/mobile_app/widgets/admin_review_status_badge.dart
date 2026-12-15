@@ -39,13 +39,19 @@ class AdminReviewStatusBadge extends StatelessWidget {
 
   static String _labelFor(String raw) {
     final n = raw.toLowerCase();
-    if (n.contains('verified_human')) return 'Low AI Risk';
-    if (n.contains('confirmed_ai') || n.contains('verified_ai')) return 'High AI Risk';
+    if (n.contains('verified_human') || n.contains('automated_low')) {
+      return 'No AI Detected';
+    }
+    if (n.contains('confirmed_ai') || n.contains('verified_ai')) {
+      return 'AI Detected';
+    }
     if (n.contains('accepted') && n.contains('warning')) return 'Accepted with warning';
     if (n.contains('reupload')) return 'Reupload requested';
     if (n.contains('reject')) return 'Rejected';
-    if (n.contains('further') || n.contains('needs')) return 'Needs Review';
-    if (n.contains('pending')) return 'Needs Review';
+    if (n.contains('further') || n.contains('needs')) {
+      return 'Requires Manual Review';
+    }
+    if (n.contains('pending')) return 'Requires Manual Review';
     return raw.replaceAll('_', ' ');
   }
 

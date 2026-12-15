@@ -11,6 +11,19 @@ describe('NotificationsTable column heading', () => {
     expect(source).toContain('Date Received')
     expect(source).not.toMatch(/>\s*When\s*</)
   })
+
+  it('makes the full row clickable and removes the Open button', () => {
+    const source = readFileSync(
+      resolve(__dirname, 'NotificationsTable.tsx'),
+      'utf8',
+    )
+    expect(source).toContain('role="link"')
+    expect(source).toContain('onClick={() => onOpen(n)}')
+    expect(source).toContain('onKeyDown')
+    expect(source).toContain('focus-visible:outline')
+    expect(source).not.toMatch(/>\s*Open\s*</)
+    expect(source).not.toContain('Action')
+  })
 })
 
 describe('NotificationCenterPage inbox actions', () => {

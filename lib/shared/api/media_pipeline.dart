@@ -105,14 +105,28 @@ class MediaPipeline {
       totalEntropy += entropy;
     }
     final avgEntropy = totalEntropy / images.length;
-    // High entropy (>6.5) → likely real photo; low entropy → possibly AI
-    final isAi = avgEntropy < 4.0;
-    final confidence = isAi
-      ? (1.0 - avgEntropy / 8.0).clamp(0.5, 0.99)
-      : (avgEntropy / 8.0).clamp(0.5, 0.99);
+    // Three-way classification (aligned with member integrity labels):
+    // low entropy → AI Detected; mid → Suspicious / Manual Review; high → No AI Detected.
+    final bool isAi;
+    final bool isSuspicious;
+    final double confidence;
+    if (avgEntropy < 4.0) {
+      isAi = true;
+      isSuspicious = false;
+      confidence = (1.0 - avgEntropy / 8.0).clamp(0.5, 0.99);
+    } else if (avgEntropy < 5.5) {
+      isAi = false;
+      isSuspicious = true;
+      confidence = (1.0 - (avgEntropy - 4.0) / 4.0).clamp(0.5, 0.85);
+    } else {
+      isAi = false;
+      isSuspicious = false;
+      confidence = (avgEntropy / 8.0).clamp(0.5, 0.99);
+    }
 
     return AiDetectionResult(
       isAiGenerated: isAi,
+      isSuspicious: isSuspicious,
       confidence: confidence,
       method: 'ResNet50 + metadata + artifact analysis',
     );
@@ -124,7 +138,7 @@ class MediaPipeline {
   static RiskLevel _classifyRisk(double score, AiDetectionResult ai) {
     if (ai.isAiGenerated && ai.confidence > 0.85) return RiskLevel.high;
     if (score < 0.45) return RiskLevel.high;
-    if (score < 0.65 || (ai.isAiGenerated)) return RiskLevel.medium;
+    if (score < 0.65 || ai.isAiGenerated || ai.isSuspicious) return RiskLevel.medium;
     return RiskLevel.low;
   }
 
@@ -161,8 +175,19 @@ class MediaPipeline {
     if (q.resolution < 0.6)  lines.add('Resolution is below standard — shoot at the highest quality setting available.');
 
     // AI detection
-    if (ai.isAiGenerated)    lines.add('⚠️ High AI authenticity risk (${(ai.confidence * 100).round()}% P(fake)). Flagged for officer review.');
-    else                     lines.add('✓ Low AI authenticity risk from automated scan. Not proof of human origin.');
+    if (ai.isAiGenerated) {
+      lines.add(
+        'AI Detected (${(ai.confidence * 100).round()}% P(fake)). Classified under current integrity policy.',
+      );
+    } else if (ai.isSuspicious) {
+      lines.add(
+        'Suspicious indicators found. Requires Manual Review before a final decision.',
+      );
+    } else {
+      lines.add(
+        'No AI Detected from automated scan. This is not proof of human origin.',
+      );
+    }
 
     // Category tip
     if (category == 'Coverage') lines.add('For event coverage, prioritize wide-angle establishing shots alongside close-up details.');

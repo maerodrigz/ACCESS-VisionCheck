@@ -34,7 +34,7 @@ PhotoEvaluationResult _base({
 
 void main() {
   group('memberEvaluationReportReviewDecision', () {
-    test('confirmed AI uses admin decision copy only', () {
+    test('confirmed AI uses AI Detected copy only', () {
       final decision = memberEvaluationReportReviewDecision(
         result: _base(
           ai: const AiDetectionResult(
@@ -49,8 +49,8 @@ void main() {
         adminReviewStatus: 'confirmed_ai_generated',
         adminRemarks: 'Please use an original recording.',
       );
-      expect(decision.statusTitle, 'Submission Rejected');
-      expect(decision.reason, contains('administrator confirmed'));
+      expect(decision.statusTitle, 'AI Detected');
+      expect(decision.reason, contains('AI Detected under current policy'));
       expect(decision.reason, isNot(contains('95')));
       expect(decision.xpOutcomeLine, 'XP not awarded for this submission.');
       expect(decision.administratorRemarks, 'Please use an original recording.');
@@ -95,19 +95,20 @@ void main() {
         ),
         adminReviewStatus: 'needs_further_review',
       );
-      expect(decision.statusTitle, 'Pending Administrator Review');
+      expect(decision.statusTitle, 'Requires Manual Review');
       expect(decision.reason, isNot(contains('Rejected')));
       expect(decision.xpOutcomeLine, contains('pending'));
       expect(decision.xpOutcomeLine, contains('42'));
     });
 
-    test('high AI risk while pending is not treated as confirmed AI', () {
+    test('high AI score auto-classifies as AI Detected without admin wait', () {
       final decision = memberEvaluationReportReviewDecision(
         result: _base(
           ai: const AiDetectionResult(
             verdict: 'ai_generated',
             confidence: 0.8,
             probability: 0.88,
+            riskLevel: 'high',
             isFinal: true,
             requiresReviewFlag: true,
             detail: 'flagged',
@@ -118,9 +119,22 @@ void main() {
         ),
         adminReviewStatus: 'needs_further_review',
       );
-      expect(decision.statusTitle, 'Pending Administrator Review');
-      expect(decision.reason, isNot(contains('confirmed this submission as AI-generated')));
-      expect(decision.xpOutcomeLine, isNot(contains('not awarded for this submission')));
+      expect(decision.statusTitle, 'AI Detected');
+      expect(decision.reason, contains('AI Detected'));
+      expect(
+        memberShowOverallMediaUnderReview(
+          automated: const AiDetectionResult(
+            verdict: 'ai_generated',
+            confidence: 0.8,
+            probability: 0.88,
+            riskLevel: 'high',
+            isFinal: true,
+            detail: 'flagged',
+          ),
+          adminReviewStatus: 'needs_further_review',
+        ),
+        isFalse,
+      );
     });
 
     test('verified human approved with XP awarded line', () {
@@ -184,12 +198,12 @@ void main() {
       expect(decision.statusTitle, 'Processing');
     });
 
-    test('conflicting final reject with pending xp flags still shows not awarded', () {
+    test('conflicting final AI Detected with pending xp flags still shows not awarded', () {
       final decision = memberEvaluationReportReviewDecision(
         result: _base(xpPending: true, xpPreview: 100, showQuality: false),
         adminReviewStatus: 'confirmed_ai_generated',
       );
-      expect(decision.statusTitle, 'Submission Rejected');
+      expect(decision.statusTitle, 'AI Detected');
       expect(decision.xpOutcomeLine, 'XP not awarded for this submission.');
       expect(decision.xpOutcomeLine, isNot(contains('100')));
     });
@@ -224,7 +238,7 @@ void main() {
       );
 
       expect(find.text('Review decision'), findsOneWidget);
-      expect(find.text('Pending Administrator Review'), findsOneWidget);
+      expect(find.text('Requires Manual Review'), findsOneWidget);
       expect(find.text('Media Check'), findsNothing);
       expect(find.text('Media under review'), findsNothing);
       expect(find.text('Skill progress (XP)'), findsNothing);
@@ -232,7 +246,7 @@ void main() {
       expect(find.textContaining('XP pending'), findsOneWidget);
     });
 
-    testWidgets('confirmed AI shows fixed rejection copy once', (tester) async {
+    testWidgets('confirmed AI shows AI Detected once', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -253,12 +267,10 @@ void main() {
         ),
       );
 
-      expect(find.text('Submission Rejected'), findsOneWidget);
-      expect(
-        find.text('The administrator confirmed this submission as AI-generated.'),
-        findsOneWidget,
-      );
+      expect(find.text('AI Detected'), findsOneWidget);
+      expect(find.textContaining('AI Detected under current policy'), findsOneWidget);
       expect(find.text('Needs Attention'), findsNothing);
+      expect(find.text('Pending Verification'), findsNothing);
     });
   });
 }

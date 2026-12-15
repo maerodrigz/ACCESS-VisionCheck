@@ -5,9 +5,6 @@ import { categoryLabel, isIntegrityReviewAlert } from '../../lib/notifications'
 const adminBadgeWarningClass =
   'rounded-full bg-[var(--color-warning)]/15 px-2 py-0.5 text-[10px] font-bold text-[var(--color-warning-text)]'
 
-const adminOutlineBtnClass =
-  'rounded-lg border border-[var(--color-border)] px-3 py-2 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]'
-
 interface Props {
   items: AdminNotification[]
   onOpen: (item: AdminNotification) => void
@@ -36,7 +33,7 @@ export function NotificationsTable({ items, onOpen }: Props) {
   return (
     <div className="overflow-hidden rounded-[var(--card-radius)] border border-[var(--color-border)] bg-[var(--color-surface)]">
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[880px] text-left text-sm">
+        <table className="w-full min-w-[800px] text-left text-sm">
           <thead className="border-b border-[var(--color-border)] bg-[var(--color-surface-muted)] text-xs font-bold uppercase tracking-wide text-[var(--color-text-secondary)]">
             <tr>
               <th className="px-4 py-3">Alert</th>
@@ -44,15 +41,25 @@ export function NotificationsTable({ items, onOpen }: Props) {
               <th className="px-4 py-3">Priority</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3">Date Received</th>
-              <th className="px-4 py-3 text-right">Action</th>
             </tr>
           </thead>
           <tbody>
             {items.map((n) => (
               <tr
                 key={n.id}
+                role="link"
+                tabIndex={0}
+                aria-label={`Open notification: ${n.title}`}
+                onClick={() => onOpen(n)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onOpen(n)
+                  }
+                }}
                 className={[
-                  'border-b border-[var(--color-border-subtle)] transition last:border-0 hover:bg-[var(--color-surface-hover)]',
+                  'cursor-pointer border-b border-[var(--color-border-subtle)] transition last:border-0 hover:bg-[var(--color-surface-hover)]',
+                  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-accent-blue)]',
                   n.unread ? 'bg-[var(--color-accent-blue)]/[0.04]' : '',
                 ].join(' ')}
               >
@@ -73,7 +80,7 @@ export function NotificationsTable({ items, onOpen }: Props) {
                         {n.title}
                       </p>
                       <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-[var(--color-text-secondary)]">
-                        {n.message || '—'}
+                        {n.message || '-'}
                       </p>
                     </div>
                   </div>
@@ -108,15 +115,6 @@ export function NotificationsTable({ items, onOpen }: Props) {
                   </div>
                 </td>
                 <td className="whitespace-nowrap px-4 py-3.5 text-[var(--color-text-secondary)]">{n.timeAgo}</td>
-                <td className="px-4 py-3.5 text-right">
-                  <button
-                    type="button"
-                    onClick={() => onOpen(n)}
-                    className={adminOutlineBtnClass}
-                  >
-                    Open
-                  </button>
-                </td>
               </tr>
             ))}
           </tbody>

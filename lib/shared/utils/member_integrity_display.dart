@@ -32,18 +32,21 @@ enum MemberIntegrityColorKind { green, yellow, red, accent, neutral }
 
 enum MemberIntegrityIconKind { verified, warning, ai, pending, neutral }
 
-/// AI authenticity tier only (excludes camera provenance / admin review gates).
+/// Member-facing AI classification (aligned with admin-web outcome labels).
+/// Does not invent thresholds; maps existing detector verdicts/risk bands only.
 String memberAutomatedAiRiskTierLabel(AiDetectionResult automated) {
-  if (automated.isDeferredAuthenticity) return 'Analysis pending';
-  if (automated.isAiAnalysisUnavailable) return 'Analysis unavailable';
+  if (automated.isDeferredAuthenticity) return 'Requires Manual Review';
+  if (automated.isAiAnalysisUnavailable) return 'Requires Manual Review';
   final risk = (automated.visualRiskLevel ?? automated.riskLevel ?? '').toLowerCase();
-  if (automated.isAiGenerated || risk == 'high') return 'High AI Risk';
+  if (automated.isAiGenerated || risk == 'high') return 'AI Detected';
   if (automated.isSuspicious || risk == 'suspicious' || risk == 'medium') {
-    return 'Needs Review';
+    return 'Suspicious';
   }
-  if (risk == 'low' || automated.isLowProbeRisk) return 'Low AI Risk';
-  if (automated.requiresReview && !automated.isLowProbeRisk) return 'Needs Review';
-  return 'Low AI Risk';
+  if (risk == 'low' || automated.isLowProbeRisk) return 'No AI Detected';
+  if (automated.requiresReview && !automated.isLowProbeRisk) {
+    return 'Requires Manual Review';
+  }
+  return 'No AI Detected';
 }
 
 /// Source provenance label from existing backend outcome/strength only.
@@ -74,13 +77,18 @@ String memberAdminVerificationStatusLabel({
   if (MemberReviewStatus.isReuploadRequested(adminReviewStatus)) {
     return 'Re-upload Required';
   }
-  if (MemberReviewStatus.isAdminRejected(adminReviewStatus) ||
-      MemberReviewStatus.isAdminConfirmedAi(adminReviewStatus)) {
+  if (MemberReviewStatus.isAdminRejected(adminReviewStatus)) {
     return 'Rejected';
   }
   if (MemberReviewStatus.isAdminConfirmedHuman(adminReviewStatus) ||
       MemberReviewStatus.isAcceptedWithWarning(adminReviewStatus)) {
     return 'Verified';
+  }
+  // Confirmed / high AI is auto-classified — not an admin wait state.
+  if (automated.isAiGenerated ||
+      (automated.riskLevel ?? '').toLowerCase() == 'high' ||
+      MemberReviewStatus.isAdminConfirmedAi(adminReviewStatus)) {
+    return 'Not required';
   }
   if (MemberReviewStatus.isAutomatedLowAiRisk(adminReviewStatus) &&
       !memberShowOverallMediaUnderReview(
@@ -95,7 +103,7 @@ String memberAdminVerificationStatusLabel({
       ) ||
       automated.isAiAnalysisUnavailable ||
       automated.isDeferredAuthenticity) {
-    return 'Pending Verification';
+    return 'Requires Manual Review';
   }
   return 'Not required';
 }
@@ -161,11 +169,9 @@ bool memberPracticePhotoOrVideoMediaType(String? mediaType) {
   return mt == 'photo' || mt == 'video';
 }
 
-/// Member-facing AI card: score only (no frames, detector names, or admin metadata).
+/// Member-facing AI card companion line. Raw "AI Score" is not shown in member UI.
 String? memberFacingAiScoreLine(AiDetectionResult automated) {
-  final p = memberSyntheticAiProbability(automated);
-  if (p == null) return null;
-  return 'AI Score: ${formatMemberAiProbabilityPercent(automated)}';
+  return null;
 }
 
 bool memberShouldHideIntegrityOnlyReviewCard({
@@ -200,6 +206,10 @@ bool memberShowOverallMediaUnderReview({
 }) {
   if (MemberReviewStatus.isFinalAdminDecision(adminReviewStatus)) return false;
   if (MemberReviewStatus.isAutomatedLowAiRisk(adminReviewStatus)) return false;
+  // High AI / AI Detected is auto-classified; do not show Pending Verification.
+  if (automated.isAiGenerated || (automated.riskLevel ?? '').toLowerCase() == 'high') {
+    return false;
+  }
   return automated.requiresReview ||
       MemberReviewStatus.isReviewPending(adminReviewStatus);
 }
@@ -221,7 +231,7 @@ bool memberQualifiesForCameraCapturedPositiveMessage({
   String? adminReviewStatus,
 }) {
   if (MemberReviewStatus.isFinalAdminDecision(adminReviewStatus)) return false;
-  if (memberAutomatedAiRiskTierLabel(automated) != 'Low AI Risk') return false;
+  if (memberAutomatedAiRiskTierLabel(automated) != 'No AI Detected') return false;
   if (memberShowCameraProvenancePanel(
     automated: automated,
     adminReviewStatus: adminReviewStatus,
@@ -237,7 +247,7 @@ bool memberLowAiWithCameraVerificationPending({
   required AiDetectionResult automated,
   String? adminReviewStatus,
 }) {
-  if (memberAutomatedAiRiskTierLabel(automated) != 'Low AI Risk') return false;
+  if (memberAutomatedAiRiskTierLabel(automated) != 'No AI Detected') return false;
   return memberShowCameraProvenancePanel(
     automated: automated,
     adminReviewStatus: adminReviewStatus,
@@ -331,7 +341,7 @@ MemberIntegrityPanelModel? memberAdminVerificationPanelModel({
 
   return MemberIntegrityPanelModel(
     sectionTitle: sectionTitle,
-    tierLabel: 'Pending Verification',
+    tierLabel: 'Requires Manual Review',
     detail:
         'This submission is waiting for an administrator to complete verification. '
         '${memberOverallReviewPanelDetail(result: evaluationResult)}',
@@ -352,22 +362,30 @@ String memberSubmissionWorkflowStatusLabel({
   if (MemberReviewStatus.isAdminRejected(adminReviewStatus)) return 'Rejected';
   if (MemberReviewStatus.isAdminConfirmedHuman(adminReviewStatus)) return 'Verified';
   if (MemberReviewStatus.isAcceptedWithWarning(adminReviewStatus)) return 'Verified';
-  if (MemberReviewStatus.isAdminConfirmedAi(adminReviewStatus)) return 'Rejected';
+  if (MemberReviewStatus.isAdminConfirmedAi(adminReviewStatus) ||
+      automated.isAiGenerated ||
+      (automated.riskLevel ?? '').toLowerCase() == 'high') {
+    return 'AI Detected';
+  }
   if (MemberReviewStatus.isAutomatedLowAiRisk(adminReviewStatus) &&
       !memberShowOverallMediaUnderReview(
         automated: automated,
         adminReviewStatus: adminReviewStatus,
       )) {
-    return 'Verified';
+    return 'No AI Detected';
   }
   if (memberShowOverallMediaUnderReview(
     automated: automated,
     adminReviewStatus: adminReviewStatus,
   )) {
-    return 'Pending Verification';
+    return 'Requires Manual Review';
   }
-  if (automated.isAiAnalysisUnavailable) return 'Pending Verification';
-  return 'Verified';
+  if (automated.isAiAnalysisUnavailable) return 'Requires Manual Review';
+  if (automated.isSuspicious ||
+      (automated.riskLevel ?? '').toLowerCase() == 'suspicious') {
+    return 'Suspicious';
+  }
+  return 'No AI Detected';
 }
 
 bool memberProvenancePartialAndroidPendingReview({
@@ -375,7 +393,7 @@ bool memberProvenancePartialAndroidPendingReview({
   String? adminReviewStatus,
 }) {
   if (MemberReviewStatus.isFinalAdminDecision(adminReviewStatus)) return false;
-  if (memberAutomatedAiRiskTierLabel(automated) != 'Low AI Risk') return false;
+  if (memberAutomatedAiRiskTierLabel(automated) != 'No AI Detected') return false;
   if (!automated.isProvenancePartialAndroidHold) return false;
   return memberShowOverallMediaUnderReview(
     automated: automated,
@@ -496,18 +514,18 @@ MemberIntegrityPanelModel memberAiAuthenticityPanelModel({
               ).detail;
     return MemberIntegrityPanelModel(
       sectionTitle: sectionTitle,
-      tierLabel: tier == 'Low AI Risk' && automated.isCameraProvenanceStrong
+      tierLabel: tier == 'No AI Detected' && automated.isCameraProvenanceStrong
           ? 'Consistent with Camera-Captured Media'
           : tier,
       detail: detail,
-      colorKind: tier == 'High AI Risk'
+      colorKind: tier == 'AI Detected'
           ? MemberIntegrityColorKind.red
-          : tier == 'Needs Review'
+          : tier == 'Suspicious'
               ? MemberIntegrityColorKind.yellow
               : MemberIntegrityColorKind.green,
-      iconKind: tier == 'High AI Risk'
+      iconKind: tier == 'AI Detected'
           ? MemberIntegrityIconKind.ai
-          : tier == 'Needs Review'
+          : tier == 'Suspicious'
               ? MemberIntegrityIconKind.warning
               : MemberIntegrityIconKind.verified,
       statsLine: memberFacingAiScoreLine(automated),
@@ -560,7 +578,7 @@ MemberIntegrityPanelModel memberAiAuthenticityPanelModel({
   )) {
     return MemberIntegrityPanelModel(
       sectionTitle: sectionTitle,
-      tierLabel: 'Low AI Risk',
+      tierLabel: 'No AI Detected',
       detail:
           'AI analysis indicates low AI-generation risk. '
           'Camera metadata is assessed separately below and does not change this AI screening result.',
@@ -570,23 +588,23 @@ MemberIntegrityPanelModel memberAiAuthenticityPanelModel({
     );
   }
 
-  if (aiTier == 'High AI Risk') {
+  if (aiTier == 'AI Detected') {
     return MemberIntegrityPanelModel(
       sectionTitle: sectionTitle,
-      tierLabel: 'High AI Risk',
+      tierLabel: 'AI Detected',
       detail:
-          'The analysis identified elevated AI-generation indicators. '
-          'Administrative review is required.',
+          'Automated screening classified this upload as AI Detected under current policy. '
+          'Quality coaching and XP are not awarded for AI Detected submissions.',
       colorKind: MemberIntegrityColorKind.red,
       iconKind: MemberIntegrityIconKind.ai,
       statsLine: memberFacingAiScoreLine(automated),
     );
   }
 
-  if (aiTier == 'Needs Review') {
+  if (aiTier == 'Suspicious') {
     return MemberIntegrityPanelModel(
       sectionTitle: sectionTitle,
-      tierLabel: 'Needs Review',
+      tierLabel: 'Suspicious',
       detail:
           'The analysis detected patterns that require further verification. '
           'Administrative review is recommended.',
@@ -596,10 +614,10 @@ MemberIntegrityPanelModel memberAiAuthenticityPanelModel({
     );
   }
 
-  if (aiTier == 'Low AI Risk') {
+  if (aiTier == 'No AI Detected') {
     return MemberIntegrityPanelModel(
       sectionTitle: sectionTitle,
-      tierLabel: 'Low AI Risk',
+      tierLabel: 'No AI Detected',
       detail:
           'AI analysis indicates low AI-generation risk. '
           'This is a screening result only and does not verify capture source by itself.',
@@ -657,13 +675,13 @@ String memberIntegrityTierLabel({
 }) {
   if (MemberReviewStatus.isFinalAdminDecision(adminReviewStatus)) {
     if (MemberReviewStatus.isAdminConfirmedHuman(adminReviewStatus)) {
-      return 'Low AI Risk';
+      return 'No AI Detected';
     }
     if (MemberReviewStatus.isAdminConfirmedAi(adminReviewStatus) ||
         MemberReviewStatus.isAdminRejected(adminReviewStatus)) {
-      return 'High AI Risk';
+      return 'AI Detected';
     }
-    return 'Needs Review';
+    return 'Suspicious';
   }
   if (MemberReviewStatus.isReviewPending(adminReviewStatus)) {
     return memberAutomatedAiRiskTierLabel(automated);
@@ -673,20 +691,20 @@ String memberIntegrityTierLabel({
 
 Color memberIntegrityTierColor(String tierLabel) {
   switch (tierLabel) {
-    case 'High AI Risk':
+    case 'AI Detected':
       return kRed;
-    case 'Needs Review':
+    case 'Suspicious':
     case 'Analysis unavailable':
     case 'Analysis Unavailable':
       return kYellow;
     case 'Analysis pending':
       return kAccent;
     case 'Under review':
-    case 'Pending Verification':
+    case 'Requires Manual Review':
     case 'Processing':
     case 'Re-upload Required':
       return kYellow;
-    case 'Low AI Risk':
+    case 'No AI Detected':
     case 'Consistent with Camera-Captured Media':
     default:
       return kGreen;
@@ -722,10 +740,10 @@ MemberIntegrityBannerModel memberIntegrityBannerModel({
 
   if (MemberReviewStatus.isAutomatedLowAiRisk(admin)) {
     return MemberIntegrityBannerModel(
-      heading: 'Low AI authenticity risk',
+      heading: 'No AI Detected',
       subtitle: 'Auto-cleared',
       detail:
-          'Automated screening found low AI-generation risk under current policy. '
+          'Automated screening result: No AI Detected under current policy. '
           'Device metadata tags, when present, are unverified claims and are not proof of original capture. '
           'No administrator review is required for this submission.',
       colorKind: MemberIntegrityColorKind.green,
@@ -747,11 +765,14 @@ MemberIntegrityBannerModel memberIntegrityBannerModel({
     }
     if (MemberReviewStatus.isAdminConfirmedAi(admin) || MemberReviewStatus.isAdminRejected(admin)) {
       return MemberIntegrityBannerModel(
-        heading: 'AI-Generated / Manipulated',
-        subtitle: 'Confirmed by Admin Review',
-        detail:
-            'An administrator completed review and confirmed this outcome. '
-            'This is an administrative decision, not a new automated scan.',
+        heading: 'AI Detected',
+        subtitle: MemberReviewStatus.isAdminRejected(admin)
+            ? 'Rejected'
+            : 'Classified as AI-generated',
+        detail: MemberReviewStatus.isAdminRejected(admin)
+            ? 'An administrator rejected this submission after review.'
+            : 'This upload is classified as AI Detected under current policy. '
+                'Quality coaching and XP are not awarded for AI Detected submissions.',
         colorKind: MemberIntegrityColorKind.red,
         iconKind: MemberIntegrityIconKind.ai,
         secondaryAutomatedLine: automatedScreeningSecondaryLine(automated),
@@ -781,7 +802,7 @@ MemberIntegrityBannerModel memberIntegrityBannerModel({
 
   if (automated.isDeferredAuthenticity && !practiceFinalAutomatedCopy) {
     return MemberIntegrityBannerModel(
-      heading: 'AI Authenticity Risk',
+      heading: 'AI Classification',
       subtitle: 'Pending save',
       detail: automated.detail,
       colorKind: MemberIntegrityColorKind.accent,
@@ -792,7 +813,7 @@ MemberIntegrityBannerModel memberIntegrityBannerModel({
   if (practiceFinalAutomatedCopy) {
     if (automated.isAiGenerated || (automated.riskLevel ?? '').toLowerCase() == 'high') {
       return MemberIntegrityBannerModel(
-        heading: 'AI Authenticity Risk',
+        heading: 'AI Classification',
         subtitle: 'High Risk — Review Required',
         detail:
             'The automated analysis found elevated AI-generation risk. '
@@ -819,7 +840,7 @@ MemberIntegrityBannerModel memberIntegrityBannerModel({
     }
     if (automated.isSuspicious || (automated.riskLevel ?? '').toLowerCase() == 'suspicious') {
       return MemberIntegrityBannerModel(
-        heading: 'AI Authenticity Risk',
+        heading: 'AI Classification',
         subtitle: 'Elevated Risk',
         detail:
             'The automated analysis found signals that require review. '
@@ -831,7 +852,7 @@ MemberIntegrityBannerModel memberIntegrityBannerModel({
       );
     }
     return MemberIntegrityBannerModel(
-      heading: 'AI Authenticity Risk',
+      heading: 'AI Classification',
       subtitle: 'Low Risk',
       detail:
           'No elevated AI-generation risk was detected by the automated analysis. '
@@ -846,10 +867,10 @@ MemberIntegrityBannerModel memberIntegrityBannerModel({
     adminReviewStatus: admin,
   )) {
     return MemberIntegrityBannerModel(
-      heading: 'Pending Verification',
-      subtitle: 'Low AI authenticity risk',
+      heading: 'Requires Manual Review',
+      subtitle: 'No AI Detected',
       detail:
-          'Automated screening shows low AI-generation risk. Some Android recording metadata '
+          'Automated screening shows No AI Detected. Some Android recording metadata '
           'is present, but camera make and model are not in this file. This is not treated as '
           'AI-generated content. An officer must still confirm the file before scores and XP are released.',
       colorKind: MemberIntegrityColorKind.yellow,
@@ -863,7 +884,7 @@ MemberIntegrityBannerModel memberIntegrityBannerModel({
 
   if (automated.isSourceUnverified && !MemberReviewStatus.isFinalAdminDecision(admin)) {
     return MemberIntegrityBannerModel(
-      heading: 'Pending Verification',
+      heading: 'Requires Manual Review',
       subtitle: 'Source metadata incomplete',
       detail: automated.detail.isNotEmpty
           ? automated.detail
@@ -877,15 +898,14 @@ MemberIntegrityBannerModel memberIntegrityBannerModel({
 
   if (automated.isAiGenerated || (automated.riskLevel ?? '').toLowerCase() == 'high') {
     return MemberIntegrityBannerModel(
-      heading: 'High AI authenticity risk',
-      subtitle: 'Review required',
-      detail: automated.detail.isNotEmpty ? automated.detail : 'Administrative review is required.',
+      heading: 'AI Detected',
+      subtitle: 'Automated classification',
+      detail: automated.detail.isNotEmpty
+          ? automated.detail
+          : 'Automated screening classified this upload as AI Detected under current policy.',
       colorKind: MemberIntegrityColorKind.red,
       iconKind: MemberIntegrityIconKind.ai,
-      showPendingReviewFooter: true,
-      pendingReviewFooter:
-          'Automated screening only. This is not confirmation that media is AI-generated. '
-          'Officers may review before it counts toward rankings.',
+      showPendingReviewFooter: false,
     );
   }
 
@@ -893,7 +913,7 @@ MemberIntegrityBannerModel memberIntegrityBannerModel({
       (automated.riskLevel ?? '').toLowerCase() == 'suspicious' ||
       MemberReviewStatus.isReviewPending(admin)) {
     return MemberIntegrityBannerModel(
-      heading: 'Elevated AI authenticity risk',
+      heading: 'Suspicious',
       subtitle: 'Review recommended',
       detail: automated.detail.isNotEmpty
           ? automated.detail
@@ -907,11 +927,11 @@ MemberIntegrityBannerModel memberIntegrityBannerModel({
 
   final lowSubtitle = automated.isCameraProvenanceStrong ? 'Camera provenance verified' : '';
   return MemberIntegrityBannerModel(
-    heading: 'Low AI authenticity risk',
+    heading: 'No AI Detected',
     subtitle: lowSubtitle,
     detail: automated.detail.isNotEmpty
         ? automated.detail
-        : 'No elevated AI-generation risk was detected by the automated analysis.',
+        : 'Automated screening result: No AI Detected. This is not proof of origin.',
     colorKind: MemberIntegrityColorKind.green,
     iconKind: MemberIntegrityIconKind.verified,
   );
@@ -953,11 +973,22 @@ MemberReportVerificationStatus memberReportVerificationStatus({
       iconKind: MemberIntegrityIconKind.neutral,
     );
   }
-  if (MemberReviewStatus.isAdminRejected(adminReviewStatus) ||
-      MemberReviewStatus.isAdminConfirmedAi(adminReviewStatus)) {
+  if (MemberReviewStatus.isAdminRejected(adminReviewStatus)) {
     return const MemberReportVerificationStatus(
       title: 'Rejected',
       explanation: 'An administrator completed review and did not approve this submission for scoring or XP.',
+      colorKind: MemberIntegrityColorKind.red,
+      iconKind: MemberIntegrityIconKind.ai,
+    );
+  }
+  if (MemberReviewStatus.isAdminConfirmedAi(adminReviewStatus) ||
+      automated.isAiGenerated ||
+      (automated.riskLevel ?? '').toLowerCase() == 'high') {
+    return const MemberReportVerificationStatus(
+      title: 'AI Detected',
+      explanation:
+          'This upload is classified as AI Detected under current policy. '
+          'Quality coaching and XP are not awarded for AI Detected submissions.',
       colorKind: MemberIntegrityColorKind.red,
       iconKind: MemberIntegrityIconKind.ai,
     );
@@ -995,7 +1026,7 @@ MemberReportVerificationStatus memberReportVerificationStatus({
       adminReviewStatus: adminReviewStatus,
     )) {
       return const MemberReportVerificationStatus(
-        title: 'Pending Verification',
+        title: 'Requires Manual Review',
         explanation:
             'Low AI risk, but camera metadata is incomplete. This is not treated as AI-generated; an officer must still confirm the file.',
         colorKind: MemberIntegrityColorKind.yellow,
@@ -1003,18 +1034,17 @@ MemberReportVerificationStatus memberReportVerificationStatus({
       );
     }
     final aiTier = memberAutomatedAiRiskTierLabel(automated);
-    if (aiTier == 'High AI Risk' || aiTier == 'Needs Review') {
-      return MemberReportVerificationStatus(
-        title: 'Pending Verification',
-        explanation: aiTier == 'High AI Risk'
-            ? 'Elevated AI-generation risk requires an administrator decision before scores and XP are final.'
-            : 'Elevated screening signals require administrator review before scores and XP are final.',
+    if (aiTier == 'Suspicious') {
+      return const MemberReportVerificationStatus(
+        title: 'Requires Manual Review',
+        explanation:
+            'Suspicious screening signals require administrator review before scores and XP are final.',
         colorKind: MemberIntegrityColorKind.yellow,
         iconKind: MemberIntegrityIconKind.pending,
       );
     }
     return MemberReportVerificationStatus(
-      title: 'Pending Verification',
+      title: 'Requires Manual Review',
       explanation: evaluationResult != null
           ? 'Scores and XP stay pending until an administrator completes verification.'
           : 'Administrative verification is required before this submission is finalized.',
@@ -1024,7 +1054,7 @@ MemberReportVerificationStatus memberReportVerificationStatus({
   }
   if (automated.isAiAnalysisUnavailable) {
     return const MemberReportVerificationStatus(
-      title: 'Pending Verification',
+      title: 'Requires Manual Review',
       explanation: 'AI authenticity screening did not complete; administrator review is required.',
       colorKind: MemberIntegrityColorKind.yellow,
       iconKind: MemberIntegrityIconKind.warning,
@@ -1232,9 +1262,10 @@ MemberReportReviewDecision memberEvaluationReportReviewDecision({
 
   if (MemberReviewStatus.isAdminConfirmedAi(adminReviewStatus)) {
     const reason =
-        'The administrator confirmed this submission as AI-generated.';
+        'This upload is classified as AI Detected under current policy. '
+        'Quality coaching and XP are not awarded for AI Detected submissions.';
     return MemberReportReviewDecision(
-      statusTitle: 'Submission Rejected',
+      statusTitle: 'AI Detected',
       reason: reason,
       administratorRemarks: _dedupeAdministratorRemarks(
         adminRemarks: adminRemarks,
@@ -1364,11 +1395,7 @@ MemberReportReviewDecision memberEvaluationReportReviewDecision({
           'Incomplete camera metadata alone does not mean the media is fake.';
     } else {
       final aiTier = memberAutomatedAiRiskTierLabel(automated);
-      if (aiTier == 'High AI Risk' || automated.isAiGenerated) {
-        reason =
-            'Screening raised concerns that require an administrator decision. '
-            'This is not a final rejection until review completes.';
-      } else if (aiTier == 'Needs Review') {
+      if (aiTier == 'Suspicious') {
         reason =
             'Screening flagged this upload for a closer look. Scores and XP stay pending until review completes.';
       } else {
@@ -1377,7 +1404,7 @@ MemberReportReviewDecision memberEvaluationReportReviewDecision({
       }
     }
     return MemberReportReviewDecision(
-      statusTitle: 'Pending Administrator Review',
+      statusTitle: 'Requires Manual Review',
       reason: reason,
       administratorRemarks: remarksForCard,
       xpOutcomeLine: xpLine,
@@ -1388,7 +1415,7 @@ MemberReportReviewDecision memberEvaluationReportReviewDecision({
 
   if (automated.isAiAnalysisUnavailable) {
     return MemberReportReviewDecision(
-      statusTitle: 'Pending Administrator Review',
+      statusTitle: 'Requires Manual Review',
       reason:
           'Automated screening could not finish. An administrator must review this submission.',
       administratorRemarks: remarksForCard,
@@ -1398,16 +1425,18 @@ MemberReportReviewDecision memberEvaluationReportReviewDecision({
     );
   }
 
-  if (automated.isAiGenerated &&
-      !MemberReviewStatus.isFinalAdminDecision(adminReviewStatus)) {
+  if (automated.isAiGenerated ||
+      MemberReviewStatus.isAdminConfirmedAi(adminReviewStatus) ||
+      (automated.riskLevel ?? '').toLowerCase() == 'high') {
     return MemberReportReviewDecision(
-      statusTitle: 'Pending Administrator Review',
+      statusTitle: 'AI Detected',
       reason:
-          'Screening flagged this upload for review. An administrator must decide before scores and XP are final.',
+          'Automated screening classified this upload as AI Detected under current policy. '
+          'Quality coaching and XP are not awarded for AI Detected submissions.',
       administratorRemarks: remarksForCard,
       xpOutcomeLine: xpLine,
-      colorKind: MemberIntegrityColorKind.yellow,
-      iconKind: MemberIntegrityIconKind.pending,
+      colorKind: MemberIntegrityColorKind.red,
+      iconKind: MemberIntegrityIconKind.ai,
     );
   }
 
@@ -1455,26 +1484,27 @@ MemberMediaCheckPresentation memberEvaluationResultMediaCheck({
     );
   }
 
-  if (MemberReviewStatus.isAdminRejected(adminReviewStatus) ||
-      MemberReviewStatus.isAdminConfirmedAi(adminReviewStatus)) {
-    return const MemberMediaCheckPresentation(
-      statusLabel: 'Needs Attention',
+  if (MemberReviewStatus.isAdminRejected(adminReviewStatus)) {
+    return MemberMediaCheckPresentation(
+      statusLabel: 'Rejected',
       summary:
-          'Review did not approve this upload for scoring or XP. '
-          'Contact your officer if you have questions.',
+          'An administrator completed review and did not approve this submission.',
+      detail: _memberMediaCheckGateDetail(evaluationResult),
       colorKind: MemberIntegrityColorKind.red,
-      iconKind: MemberIntegrityIconKind.warning,
+      iconKind: MemberIntegrityIconKind.ai,
     );
   }
 
-  if (automated.isAiGenerated &&
-      !MemberReviewStatus.isAdminConfirmedHuman(adminReviewStatus) &&
-      !MemberReviewStatus.isAcceptedWithWarning(adminReviewStatus)) {
+  if (MemberReviewStatus.isAdminConfirmedAi(adminReviewStatus) ||
+      (automated.isAiGenerated &&
+          !MemberReviewStatus.isAdminConfirmedHuman(adminReviewStatus) &&
+          !MemberReviewStatus.isAcceptedWithWarning(adminReviewStatus)) ||
+      (automated.riskLevel ?? '').toLowerCase() == 'high') {
     return MemberMediaCheckPresentation(
-      statusLabel: 'Needs Attention',
+      statusLabel: 'AI Detected',
       summary:
-          'This upload was flagged during screening. '
-          'Quality coaching may be limited until review is complete.',
+          'Automated screening classified this upload as AI Detected. '
+          'Quality coaching and XP are not awarded for AI Detected submissions.',
       detail: _memberMediaCheckGateDetail(evaluationResult),
       colorKind: MemberIntegrityColorKind.red,
       iconKind: MemberIntegrityIconKind.ai,
@@ -1503,10 +1533,7 @@ MemberMediaCheckPresentation memberEvaluationResultMediaCheck({
       summary =
           'Screening found no major AI concerns, but an officer still needs to confirm this file. '
           'Missing camera details alone do not mean the media is fake.';
-    } else if (aiTier == 'High AI Risk') {
-      summary =
-          'Screening raised concerns that require an officer review before scores and XP are final.';
-    } else if (aiTier == 'Needs Review') {
+    } else if (aiTier == 'Suspicious') {
       summary =
           'Screening flagged this upload for a closer look. Scores and XP stay pending until review completes.';
     } else {
@@ -1514,7 +1541,7 @@ MemberMediaCheckPresentation memberEvaluationResultMediaCheck({
           'An officer is reviewing this upload. Scores, coaching, and XP may stay pending until review finishes.';
     }
     return MemberMediaCheckPresentation(
-      statusLabel: 'Under Review',
+      statusLabel: 'Requires Manual Review',
       summary: summary,
       detail: _memberMediaCheckGateDetail(evaluationResult),
       colorKind: MemberIntegrityColorKind.yellow,
@@ -1524,7 +1551,7 @@ MemberMediaCheckPresentation memberEvaluationResultMediaCheck({
 
   if (automated.isAiAnalysisUnavailable) {
     return MemberMediaCheckPresentation(
-      statusLabel: 'Under Review',
+      statusLabel: 'Requires Manual Review',
       summary:
           'Automated screening could not finish. An officer review is required before this submission is finalized.',
       detail: _memberMediaCheckGateDetail(evaluationResult),
@@ -1535,7 +1562,7 @@ MemberMediaCheckPresentation memberEvaluationResultMediaCheck({
 
   if (MemberReviewStatus.isAdminConfirmedHuman(adminReviewStatus)) {
     return const MemberMediaCheckPresentation(
-      statusLabel: 'No Major Concerns',
+      statusLabel: 'No AI Detected',
       summary:
           'An officer verified this upload after review. '
           'Automated checks cannot prove a photo or video is authentic.',
@@ -1546,7 +1573,7 @@ MemberMediaCheckPresentation memberEvaluationResultMediaCheck({
 
   if (MemberReviewStatus.isAcceptedWithWarning(adminReviewStatus)) {
     return const MemberMediaCheckPresentation(
-      statusLabel: 'No Major Concerns',
+      statusLabel: 'No AI Detected',
       summary:
           'Review completed and your upload was accepted with an admin note on record.',
       colorKind: MemberIntegrityColorKind.yellow,
@@ -1556,9 +1583,9 @@ MemberMediaCheckPresentation memberEvaluationResultMediaCheck({
 
   if (MemberReviewStatus.isAutomatedLowAiRisk(adminReviewStatus)) {
     return const MemberMediaCheckPresentation(
-      statusLabel: 'No Major Concerns',
+      statusLabel: 'No AI Detected',
       summary:
-          'Nothing flagged that needs your action right now. '
+          'Automated screening result: No AI Detected. '
           'Automated checks look for common signs of edited or AI-generated media; they cannot prove authenticity.',
       colorKind: MemberIntegrityColorKind.green,
       iconKind: MemberIntegrityIconKind.verified,
@@ -1566,11 +1593,23 @@ MemberMediaCheckPresentation memberEvaluationResultMediaCheck({
   }
 
   final aiTier = memberAutomatedAiRiskTierLabel(automated);
-  if (aiTier == 'High AI Risk' || aiTier == 'Needs Review') {
+  if (aiTier == 'AI Detected' ||
+      (automated.riskLevel ?? '').toLowerCase() == 'high') {
     return MemberMediaCheckPresentation(
-      statusLabel: 'Needs Attention',
+      statusLabel: 'AI Detected',
       summary:
-          'Screening flagged this upload. An officer may need to review it before scores and XP are final.',
+          'Automated screening classified this upload as AI Detected. '
+          'Quality coaching and XP are not awarded for AI Detected submissions.',
+      detail: _memberMediaCheckGateDetail(evaluationResult),
+      colorKind: MemberIntegrityColorKind.red,
+      iconKind: MemberIntegrityIconKind.ai,
+    );
+  }
+  if (aiTier == 'Suspicious') {
+    return MemberMediaCheckPresentation(
+      statusLabel: 'Requires Manual Review',
+      summary:
+          'Screening flagged this upload for a closer look. Scores and XP stay pending until review completes.',
       detail: _memberMediaCheckGateDetail(evaluationResult),
       colorKind: MemberIntegrityColorKind.yellow,
       iconKind: MemberIntegrityIconKind.warning,
@@ -1578,9 +1617,9 @@ MemberMediaCheckPresentation memberEvaluationResultMediaCheck({
   }
 
   return const MemberMediaCheckPresentation(
-    statusLabel: 'No Major Concerns',
+    statusLabel: 'No AI Detected',
     summary:
-        'Nothing flagged that needs your action right now. '
+        'Automated screening result: No AI Detected. '
         'Automated checks look for common signs of edited or AI-generated media; they cannot prove authenticity.',
     colorKind: MemberIntegrityColorKind.green,
     iconKind: MemberIntegrityIconKind.verified,

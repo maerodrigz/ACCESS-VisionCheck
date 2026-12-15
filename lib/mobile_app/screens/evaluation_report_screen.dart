@@ -336,11 +336,14 @@ class _EvaluationReportScreenState extends State<EvaluationReportScreen> {
 String _reportSummaryStatusLabel(String statusTitle) {
   switch (statusTitle) {
     case 'Pending Administrator Review':
-      return 'Pending Verification';
+    case 'Requires Manual Review':
+      return 'Requires Manual Review';
+    case 'AI Detected':
+      return 'AI Detected';
     case 'Submission Rejected':
       return 'Rejected';
     case 'Approved':
-      return 'Verified';
+      return 'No AI Detected';
     case 'Approved with Warning':
       return 'Approved with Warning';
     default:
@@ -363,9 +366,11 @@ String _qualityClassificationLabel(Evaluation evaluation, PhotoEvaluationResult?
 /// Compact Phase 1 header verification chip from backend [reviewStatus].
 ({String label, Color color}) _reportHeaderVerificationChip(Evaluation evaluation) {
   final raw = evaluation.reviewStatus;
-  if (MemberReviewStatus.isAdminRejected(raw) ||
-      MemberReviewStatus.isAdminConfirmedAi(raw)) {
+  if (MemberReviewStatus.isAdminRejected(raw)) {
     return (label: 'Rejected', color: kRed);
+  }
+  if (MemberReviewStatus.isAdminConfirmedAi(raw)) {
+    return (label: 'AI Detected', color: kRed);
   }
   if (MemberReviewStatus.isAdminVerified(raw)) {
     return (label: 'Verified', color: kGreen);
@@ -376,13 +381,13 @@ String _qualityClassificationLabel(Evaluation evaluation, PhotoEvaluationResult?
   if (MemberReviewStatus.isReviewPending(raw) ||
       evaluation.isUnderAdminReview ||
       evaluation.isPending) {
-    return (label: 'Pending Verification', color: kYellow);
+    return (label: 'Requires Manual Review', color: kYellow);
   }
   if (MemberReviewStatus.isAutomatedLowAiRisk(raw)) {
-    return (label: 'Verified', color: kGreen);
+    return (label: 'No AI Detected', color: kGreen);
   }
   if ((raw ?? '').trim().isEmpty) {
-    return (label: 'Pending Verification', color: kYellow);
+    return (label: 'Requires Manual Review', color: kYellow);
   }
   return (
     label: raw!.trim().replaceAll('_', ' '),

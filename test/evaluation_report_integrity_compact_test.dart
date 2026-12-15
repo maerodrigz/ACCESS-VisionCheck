@@ -121,7 +121,7 @@ void main() {
     );
 
     expect(find.text('Review decision'), findsOneWidget);
-    expect(find.text('Pending Administrator Review'), findsOneWidget);
+    expect(find.text('Requires Manual Review'), findsOneWidget);
     expect(find.text('Media Check'), findsNothing);
     expect(find.textContaining('42 XP'), findsOneWidget);
     expect(find.text('Integrity Assessment'), findsNothing);
@@ -203,10 +203,12 @@ void main() {
     );
 
     expect(find.text('Media Check'), findsOneWidget);
-    expect(find.text('Under Review'), findsOneWidget);
+    expect(find.text('Requires Manual Review'), findsWidgets);
     expect(find.text('AI Authenticity Assessment'), findsNothing);
     expect(find.text('Camera Metadata / Provenance'), findsNothing);
     expect(find.text('Additional Quality Insights'), findsNothing);
-    expect(find.text('AI Score: 2.0%'), findsOneWidget);
+    expect(find.textContaining('AI Score'), findsNothing);
+    expect(find.text('Pending Verification'), findsNothing);
+    expect(find.text('High AI Risk'), findsNothing);
   });
 }

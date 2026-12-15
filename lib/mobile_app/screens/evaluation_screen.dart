@@ -1330,7 +1330,7 @@ class _AllEvalStatusSegmentedControl extends StatelessWidget {
             children: [
               Expanded(
                 child: _AllEvalStatusSegment(
-                  label: compact ? 'Pending' : 'Pending Verification',
+                  label: compact ? 'Review' : 'Requires Manual Review',
                   count: pendingCount,
                   selected: pendingSelected,
                   compact: compact,
@@ -2093,8 +2093,8 @@ String _integrityTierFor(Evaluation ev) {
       adminReviewStatus: ev.reviewStatus,
     );
   }
-  if (ev.isUnderAdminReview || ev.isPending) return 'Needs Review';
-  return 'Low AI Risk';
+  if (ev.isUnderAdminReview || ev.isPending) return 'Requires Manual Review';
+  return 'No AI Detected';
 }
 
 class _EvaluationResultPills extends StatelessWidget {

@@ -15,7 +15,7 @@ AiDetectionResult _ai({bool requiresReview = false}) {
 }
 
 void main() {
-  test('Pending Verification hides the final quality rating', () {
+  test('Requires Manual Review hides the final quality rating', () {
     expect(
       memberFinalQualityVisible(
         reviewStatus: 'pending_review',

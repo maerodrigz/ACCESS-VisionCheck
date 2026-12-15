@@ -107,7 +107,7 @@ def test_probe_high_e2e(mock_p: float) -> None:
     out = _e2e(mock_p)
     assert out["ai_detection"]["risk_level"] == "high"
     assert out["ai_detection"]["requires_review"] is True
-    assert out["review_status"] == "pending_review"
+    assert out["review_status"] == "confirmed_ai_generated"
     assert out["ai_label"] == "ai_generated"
     assert out["ai_prob"] == round(mock_p, 3)
     assert out["xp_eligible"] is False

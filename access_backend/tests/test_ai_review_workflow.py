@@ -24,12 +24,41 @@ def test_suspicious_verdict_needs_review():
     assert initial_review_status(label, prob) == "needs_further_review"
 
 
-def test_ai_generated_pending_review():
+def test_ai_generated_auto_classified_as_ai_detected():
+    from app.services.ai_review_workflow import AUTOMATED_AI_DETECTED_REVIEW_STATUS
+
     prob, label, _ = _ai_from_payload(
         {"verdict": "ai_generated", "confidence": 0.82, "probability": 0.82}
     )
     assert label == "ai_generated"
-    assert initial_review_status(label, prob) == "pending_review"
+    assert initial_review_status(label, prob) == AUTOMATED_AI_DETECTED_REVIEW_STATUS
+
+
+def test_probe_high_risk_auto_classified_as_ai_detected():
+    from app.services.ai_review_workflow import AUTOMATED_AI_DETECTED_REVIEW_STATUS
+
+    ai = {
+        "detector_backend": "probe",
+        "requires_review": True,
+        "risk_level": "high",
+        "probability": 0.72,
+        "verdict": "ai_generated",
+    }
+    assert (
+        initial_review_status("ai_generated", 0.72, ai_detection=ai)
+        == AUTOMATED_AI_DETECTED_REVIEW_STATUS
+    )
+
+
+def test_probe_suspicious_still_needs_further_review():
+    ai = {
+        "detector_backend": "probe",
+        "requires_review": True,
+        "risk_level": "suspicious",
+        "probability": 0.40,
+        "verdict": "suspicious",
+    }
+    assert initial_review_status("suspicious", 0.40, ai_detection=ai) == "needs_further_review"
 
 
 def test_borderline_synthetic_signal_needs_review():

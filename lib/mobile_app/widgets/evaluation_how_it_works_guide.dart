@@ -34,7 +34,7 @@ class EvaluationHowItWorksGuide extends StatelessWidget {
       icon: Icons.insights_rounded,
       title: 'View Your Results',
       description:
-          'Review the AI risk assessment, AI Score, media quality results, mentor tips, and any admin review status.',
+          'Review the AI detection classification, media quality results, mentor tips, and any admin review status.',
       accent: Color(0xFF16A34A),
     ),
   ];

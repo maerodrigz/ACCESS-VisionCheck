@@ -104,16 +104,19 @@ class IntegrityOnlyMessageCard extends StatelessWidget {
                     'Scores and coaching stay hidden until an administrator completes review.'))
             : (integrityReason.isNotEmpty ? integrityReason : result.feedback);
 
+    final aiDetected = result.aiDetection.isAiGenerated && !held && !reupload;
     final title = reupload
         ? 'Re-upload requested'
         : held
-            ? 'Media under review'
-            : 'Integrity review required';
+            ? 'Requires Manual Review'
+            : (aiDetected ? 'AI Detected' : 'Requires Manual Review');
     final subtitle = reupload
         ? 'Replace this file to continue skill progress.'
         : held
             ? 'Quality scores and coaching are held until review completes.'
-            : 'Quality coaching is paused until an officer reviews this upload.';
+            : (aiDetected
+                ? 'Quality coaching and XP are not awarded for AI Detected submissions.'
+                : 'Quality coaching is paused until an officer reviews this upload.');
     final accent = reupload ? kAccent : (held ? kYellow : kRed);
 
     return Container(

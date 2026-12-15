@@ -30,10 +30,13 @@ class QualityMetrics {
 
 class AiDetectionResult {
   final bool isAiGenerated;
+  /// Mid-band / inconclusive AI risk (manual review). Mutually exclusive with [isAiGenerated].
+  final bool isSuspicious;
   final double confidence;   // 0–1
   final String method;       // e.g. "ResNet50 + metadata"
   const AiDetectionResult({
     required this.isAiGenerated,
+    this.isSuspicious = false,
     required this.confidence,
     required this.method,
   });

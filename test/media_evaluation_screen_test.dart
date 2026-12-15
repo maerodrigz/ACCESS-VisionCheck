@@ -8,12 +8,33 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart' hide Evaluation;
 import 'package:shared_preferences/shared_preferences.dart';
 
+String _formatSampleEvalDate(DateTime at) {
+  const months = <String>[
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  return '${months[at.month - 1]} ${at.day}, ${at.year}';
+}
+
 Evaluation _samplePracticeEvaluation({
   String id = 'MED-100',
   String title = 'Practice sunset shot',
   String? reviewStatus = 'pending_review',
   DateTime? evaluatedAt,
+  String? date,
 }) {
+  // Stay inside the 30-day Recent Evaluations window relative to the test clock.
+  final at = evaluatedAt ?? DateTime.now().subtract(const Duration(days: 1));
   return Evaluation(
     id: id,
     title: title,
@@ -21,10 +42,10 @@ Evaluation _samplePracticeEvaluation({
     composition: 'Good',
     lighting: 'Good',
     feedback: 'Nice work',
-    date: 'Oct 28, 2026',
+    date: date ?? _formatSampleEvalDate(at),
     imageUrl: 'http://127.0.0.1:3001/api/media/100/stream',
     mediaType: 'photo',
-    evaluatedAt: evaluatedAt ?? DateTime(2026, 10, 28),
+    evaluatedAt: at,
     reviewStatus: reviewStatus,
   );
 }
@@ -239,7 +260,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(find.text('All Evaluations'), findsOneWidget);
-      expect(find.text('Pending Verification'), findsOneWidget);
+      // Tab label + Recent cover-flow pill + All Evaluations list pill.
+      expect(find.text('Requires Manual Review'), findsNWidgets(3));
       expect(find.text('Verified'), findsOneWidget);
       expect(find.text('1 pending'), findsOneWidget);
       expect(find.byType(TextField), findsOneWidget);

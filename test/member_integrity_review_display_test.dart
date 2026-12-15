@@ -68,7 +68,7 @@ void main() {
   });
 
   group('memberAutomatedAiRiskTierLabel', () {
-    test('low AI risk with partial provenance stays Low AI Risk', () {
+    test('low AI risk with partial provenance stays No AI Detected', () {
       const ai = AiDetectionResult(
         verdict: 'authentic',
         confidence: 0.99,
@@ -84,10 +84,10 @@ void main() {
         waverepFramesAnalyzed: 20,
         waverepRequestedFrames: 20,
       );
-      expect(memberAutomatedAiRiskTierLabel(ai), 'Low AI Risk');
-      expect(memberAutomatedIntegrityTierLabel(ai), 'Low AI Risk');
+      expect(memberAutomatedAiRiskTierLabel(ai), 'No AI Detected');
+      expect(memberAutomatedIntegrityTierLabel(ai), 'No AI Detected');
       expect(formatMemberAiProbabilityPercent(ai), '0.6%');
-      expect(memberFacingAiScoreLine(ai), 'AI Score: 0.6%');
+      expect(memberFacingAiScoreLine(ai), isNull);
       expect(memberFacingAiScoreLine(ai), isNot(contains('20/20')));
     });
 
@@ -108,9 +108,9 @@ void main() {
           automated: ai,
           adminReviewStatus: 'needs_further_review',
         ),
-        'Pending Verification',
+        'Requires Manual Review',
       );
-      expect(memberAutomatedAiRiskTierLabel(ai), 'Low AI Risk');
+      expect(memberAutomatedAiRiskTierLabel(ai), 'No AI Detected');
     });
 
     test('strong provenance low risk no overall review banner', () {
@@ -131,12 +131,12 @@ void main() {
   });
 
   group('memberIntegrityBannerModel', () {
-    test('suspicious 0.43 pending review shows elevated / review recommended', () {
+    test('suspicious 0.43 pending review shows Suspicious / review recommended', () {
       final model = memberIntegrityBannerModel(
         automated: suspiciousProbe(),
         adminReviewStatus: 'needs_further_review',
       );
-      expect(model.heading, 'Elevated AI authenticity risk');
+      expect(model.heading, 'Suspicious');
       expect(model.subtitle, 'Review recommended');
       expect(model.showPendingReviewFooter, isTrue);
       expect(model.secondaryAutomatedLine, isNull);
@@ -166,17 +166,17 @@ void main() {
       expect(model.showPendingReviewFooter, isFalse);
     });
 
-    test('admin confirmed AI shows completed review, not pending wording', () {
+    test('admin confirmed AI shows AI Detected, not pending wording', () {
       final model = memberIntegrityBannerModel(
         automated: suspiciousProbe(),
         adminReviewStatus: 'confirmed_ai_generated',
       );
-      expect(model.heading, 'AI-Generated / Manipulated');
-      expect(model.subtitle, 'Confirmed by Admin Review');
+      expect(model.heading, 'AI Detected');
+      expect(model.subtitle, 'Classified as AI-generated');
       expect(model.showPendingReviewFooter, isFalse);
     });
 
-    test('low automated without admin review unchanged', () {
+    test('low automated without admin review shows No AI Detected', () {
       const ai = AiDetectionResult(
         verdict: 'authentic',
         confidence: 0.95,
@@ -186,7 +186,7 @@ void main() {
         detail: 'Low risk.',
       );
       final model = memberIntegrityBannerModel(automated: ai);
-      expect(model.heading, 'Low AI authenticity risk');
+      expect(model.heading, 'No AI Detected');
       expect(model.showPendingReviewFooter, isFalse);
     });
   });
@@ -253,12 +253,12 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Pending Verification'), findsOneWidget);
+      expect(find.text('Requires Manual Review'), findsOneWidget);
       expect(find.text('Admin Verification Status'), findsOneWidget);
-      expect(find.text('Low AI Risk'), findsOneWidget);
+      expect(find.text('No AI Detected'), findsOneWidget);
       expect(find.text('Partially Verified'), findsOneWidget);
       expect(find.text('Camera Metadata / Provenance'), findsOneWidget);
-      expect(find.text('AI Score: 0.6%'), findsOneWidget);
+      expect(find.textContaining('AI Score:'), findsNothing);
       expect(find.textContaining('20/20'), findsNothing);
       expect(find.textContaining('WaveRep'), findsNothing);
       expect(find.textContaining('assessed separately below'), findsOneWidget);
@@ -295,7 +295,7 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Low AI Risk'), findsOneWidget);
+      expect(find.text('No AI Detected'), findsOneWidget);
       expect(find.textContaining('manufacturer and model are not available'), findsOneWidget);
       expect(find.textContaining('Incomplete metadata does not mean the video is AI-generated'), findsOneWidget);
       expect(find.text('Available evidence'), findsOneWidget);
@@ -347,7 +347,7 @@ void main() {
           ),
         );
         expect(find.text('Consistent with Camera-Captured Media'), findsOneWidget);
-        expect(find.text('AI Score: 5.6%'), findsOneWidget);
+        expect(find.textContaining('AI Score:'), findsNothing);
         expect(find.textContaining('unverified metadata claims'), findsOneWidget);
         await tester.pumpWidget(const SizedBox.shrink());
       }
@@ -370,9 +370,9 @@ void main() {
           ),
         ),
       );
-      expect(find.text('High AI Risk'), findsOneWidget);
-      expect(find.textContaining('elevated AI-generation indicators'), findsOneWidget);
-      expect(find.text('AI Score: 72.0%'), findsOneWidget);
+      expect(find.text('AI Detected'), findsOneWidget);
+      expect(find.textContaining('AI Detected under current policy'), findsOneWidget);
+      expect(find.textContaining('AI Score:'), findsNothing);
       expect(find.textContaining('WaveRep'), findsNothing);
       expect(find.text('Consistent with Camera-Captured Media'), findsNothing);
     });
@@ -385,9 +385,9 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Needs Review'), findsOneWidget);
+      expect(find.text('Suspicious'), findsOneWidget);
       expect(find.textContaining('patterns that require further verification'), findsOneWidget);
-      expect(find.text('AI Score: 43.0%'), findsOneWidget);
+      expect(find.textContaining('AI Score:'), findsNothing);
       expect(find.text('Consistent with Camera-Captured Media'), findsNothing);
     });
 
@@ -405,7 +405,7 @@ void main() {
       );
       final positive = memberAiAuthenticityPanelModel(automated: strongLow);
       expect(positive.tierLabel, 'Consistent with Camera-Captured Media');
-      expect(positive.statsLine, 'AI Score: 5.6%');
+      expect(positive.statsLine, isNull);
 
       const pendingProv = AiDetectionResult(
         verdict: 'authentic',
@@ -422,15 +422,15 @@ void main() {
         automated: pendingProv,
         adminReviewStatus: 'needs_further_review',
       );
-      expect(pending.tierLabel, 'Low AI Risk');
+      expect(pending.tierLabel, 'No AI Detected');
       expect(pending.detail, contains('assessed separately'));
       expect(pending.tierLabel, isNot('Consistent with Camera-Captured Media'));
 
       final suspicious = memberAiAuthenticityPanelModel(automated: suspiciousProbe());
-      expect(suspicious.tierLabel, 'Needs Review');
+      expect(suspicious.tierLabel, 'Suspicious');
 
       final high = memberAiAuthenticityPanelModel(automated: highProbe());
-      expect(high.tierLabel, 'High AI Risk');
+      expect(high.tierLabel, 'AI Detected');
 
       const unavailable = AiDetectionResult(
         verdict: 'suspicious',
@@ -465,7 +465,7 @@ void main() {
       expect(ai!.waverepFramesAnalyzed, 20);
       expect(ai.waverepRequestedFrames, 20);
       expect(formatMemberAiProbabilityPercent(ai), '0.6%');
-      expect(memberFacingAiScoreLine(ai), 'AI Score: 0.6%');
+      expect(memberFacingAiScoreLine(ai), isNull);
       expect(ai.waverepFramesAnalyzed, 20);
     });
 
@@ -505,7 +505,7 @@ void main() {
       expect(detail, contains('42 XP'));
     });
 
-    testWidgets('photo evaluation shows AI Score label format', (tester) async {
+    testWidgets('photo evaluation does not show raw AI Score label', (tester) async {
       const ai = AiDetectionResult(
         verdict: 'authentic',
         confidence: 0.9,
@@ -521,7 +521,7 @@ void main() {
           ),
         ),
       );
-      expect(find.text('AI Score: 8.0%'), findsOneWidget);
+      expect(find.textContaining('AI Score:'), findsNothing);
     });
 
     testWidgets('high AI risk shows one score badge beside the risk label', (tester) async {
@@ -544,8 +544,8 @@ void main() {
           ),
         ),
       );
-      expect(find.text('High AI Risk'), findsOneWidget);
-      expect(find.text('AI Score: 72.1%'), findsOneWidget);
+      expect(find.text('AI Detected'), findsOneWidget);
+      expect(find.textContaining('AI Score:'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -565,8 +565,8 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Low AI Risk'), findsOneWidget);
-      expect(find.text('AI Score: 8.0%'), findsOneWidget);
+      expect(find.text('No AI Detected'), findsOneWidget);
+      expect(find.textContaining('AI Score:'), findsNothing);
       expect(find.textContaining('Frames analyzed'), findsNothing);
     });
 
@@ -664,7 +664,7 @@ void main() {
       );
       expect(find.text('Verified as human'), findsOneWidget);
       expect(find.text('Partially Verified'), findsOneWidget);
-      expect(find.text('Pending Verification'), findsNothing);
+      expect(find.text('Requires Manual Review'), findsNothing);
     });
 
     test('fromJsonMap parses video exif metadata for evidence', () {
@@ -726,9 +726,9 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Pending Verification'), findsOneWidget);
+      expect(find.text('Requires Manual Review'), findsOneWidget);
       expect(find.text('AI Authenticity Assessment'), findsOneWidget);
-      expect(find.text('Low AI Risk'), findsOneWidget);
+      expect(find.text('No AI Detected'), findsOneWidget);
       expect(find.textContaining('low AI-generation risk'), findsOneWidget);
       expect(find.text('Review recommended'), findsNothing);
       expect(find.textContaining('Officers may review'), findsNothing);
@@ -746,7 +746,7 @@ void main() {
         ),
       );
       expect(find.text('AI Authenticity Assessment'), findsOneWidget);
-      expect(find.text('Needs Review'), findsOneWidget);
+      expect(find.text('Suspicious'), findsOneWidget);
       expect(find.textContaining('Elevated AI authenticity risk'), findsOneWidget);
       expect(find.textContaining('Officers may review'), findsOneWidget);
     });
@@ -772,13 +772,13 @@ void main() {
           automated: ai,
           adminReviewStatus: 'needs_further_review',
         ),
-        'Pending Verification',
+        'Requires Manual Review',
       );
       final banner = memberIntegrityBannerModel(
         automated: ai,
         adminReviewStatus: 'needs_further_review',
       );
-      expect(banner.heading, 'Pending Verification');
+      expect(banner.heading, 'Requires Manual Review');
       expect(banner.detail, contains('not treated as AI-generated'));
     });
   });
@@ -801,9 +801,9 @@ void main() {
         automated: ai,
         adminReviewStatus: 'needs_further_review',
       );
-      expect(status.aiRiskLabel, 'Low AI Risk');
+      expect(status.aiRiskLabel, 'No AI Detected');
       expect(status.sourceProvenanceLabel, 'Partially Verified');
-      expect(status.adminVerificationLabel, 'Pending Verification');
+      expect(status.adminVerificationLabel, 'Requires Manual Review');
     });
 
     test('low AI + missing provenance + pending admin', () {
@@ -823,12 +823,12 @@ void main() {
         automated: ai,
         adminReviewStatus: 'needs_further_review',
       );
-      expect(status.aiRiskLabel, 'Low AI Risk');
+      expect(status.aiRiskLabel, 'No AI Detected');
       expect(status.sourceProvenanceLabel, 'Unverified');
-      expect(status.adminVerificationLabel, 'Pending Verification');
+      expect(status.adminVerificationLabel, 'Requires Manual Review');
     });
 
-    test('high AI risk stays high while admin pending', () {
+    test('high AI risk auto-classifies as AI Detected without admin wait label', () {
       const ai = AiDetectionResult(
         verdict: 'ai_generated',
         confidence: 0.9,
@@ -845,9 +845,23 @@ void main() {
         automated: ai,
         adminReviewStatus: 'pending_review',
       );
-      expect(status.aiRiskLabel, 'High AI Risk');
+      expect(status.aiRiskLabel, 'AI Detected');
       expect(status.sourceProvenanceLabel, 'Unverified');
-      expect(status.adminVerificationLabel, 'Pending Verification');
+      expect(status.adminVerificationLabel, 'Not required');
+      expect(
+        memberSubmissionWorkflowStatusLabel(
+          automated: ai,
+          adminReviewStatus: 'pending_review',
+        ),
+        'AI Detected',
+      );
+      expect(
+        memberShowOverallMediaUnderReview(
+          automated: ai,
+          adminReviewStatus: 'pending_review',
+        ),
+        isFalse,
+      );
     });
 
     test('admin approved does not rewrite AI risk or provenance labels', () {
@@ -867,7 +881,7 @@ void main() {
         automated: ai,
         adminReviewStatus: 'verified_human',
       );
-      expect(status.aiRiskLabel, 'Low AI Risk');
+      expect(status.aiRiskLabel, 'No AI Detected');
       expect(status.sourceProvenanceLabel, 'Partially Verified');
       expect(status.adminVerificationLabel, 'Verified');
     });

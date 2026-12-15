@@ -1,8 +1,60 @@
 import { describe, expect, it } from 'vitest'
-import { formatAdminNotificationCopy } from './notificationDisplay'
+import { extractIntegrityMemberName, formatAdminNotificationCopy } from './notificationDisplay'
 import { parseNotification, routeForNotification } from './notifications'
 
 describe('formatAdminNotificationCopy', () => {
+  it('formats integrity alerts with member name first', () => {
+    const copy = formatAdminNotificationCopy(
+      'AI Risk Alert',
+      'High AI-generation risk detected on "campus.jpg" by John Peter Codilla. Administrator review required.',
+      { category: 'ai_detection', actionType: 'review_media', resolved: false },
+    )
+    expect(copy.title).toBe('John Peter Codilla: Media Integrity Alert')
+    expect(copy.message).toBe('Media integrity review required for this uploaded media.')
+  })
+
+  it('uses resolved integrity description when read', () => {
+    const copy = formatAdminNotificationCopy(
+      'Source Verification Required',
+      'Camera capture provenance could not be confirmed for "clip.mp4" by Shan Lee. Administrator verification required.',
+      { category: 'ai_detection', actionType: 'review_media', resolved: true },
+    )
+    expect(copy.title).toBe('Shan Lee: Media Integrity Alert')
+    expect(copy.message).toBe('Media integrity review completed.')
+  })
+
+  it('keeps integrity stored copy when member name is unavailable', () => {
+    const copy = formatAdminNotificationCopy('AI Risk Alert', 'No uploader embedded here.', {
+      category: 'ai_detection',
+      actionType: 'review_media',
+      resolved: false,
+    })
+    expect(copy.title).toBe('AI Risk Alert')
+    expect(copy.message).toBe('No uploader embedded here.')
+  })
+
+  it('does not rewrite non-integrity categories with integrity wording', () => {
+    const copy = formatAdminNotificationCopy(
+      'Assignment declined',
+      'Shan Lee declined the Photographer assignment for "Event".',
+      { category: 'task_assignment', actionType: 'view_task' },
+    )
+    expect(copy.title).toBe('Shan Lee declined an assignment')
+  })
+})
+
+describe('extractIntegrityMemberName', () => {
+  it('parses uploaded-by and by-file patterns', () => {
+    expect(
+      extractIntegrityMemberName('Administrator verification is required. File "a.jpg" uploaded by Ana Cruz.'),
+    ).toBe('Ana Cruz')
+    expect(
+      extractIntegrityMemberName('Suspicious indicators found on "a.jpg" by Dan Thee. Review recommended.'),
+    ).toBe('Dan Thee')
+  })
+})
+
+describe('formatAdminNotificationCopy assignments', () => {
   it('puts actor name first for declined assignments', () => {
     const copy = formatAdminNotificationCopy(
       'Assignment declined',
@@ -72,5 +124,38 @@ describe('parseNotification display + navigation', () => {
     expect(routeForNotification('review_media', 'ai_detection', 12)).toBe(
       '/media-integrity?media=12',
     )
+  })
+
+  it('maps integrity inbox rows to name-first Media Integrity Alert titles', () => {
+    const unread = parseNotification({
+      id: 21,
+      title: 'Suspicious Media: Review Required',
+      message:
+        'Suspicious indicators found on "shot.jpg" by John Peter Codilla. This is not a confirmed AI determination. Review recommended.',
+      is_read: false,
+      category: 'ai_detection',
+      priority: 'high',
+      action_type: 'review_media',
+      action_ref_id: 12,
+      created_at: '2026-05-01T08:30:00.000Z',
+    })
+    expect(unread.title).toBe('John Peter Codilla: Media Integrity Alert')
+    expect(unread.message).toBe('Media integrity review required for this uploaded media.')
+    expect(unread.route).toBe('/media-integrity?media=12')
+
+    const resolved = parseNotification({
+      id: 22,
+      title: 'AI Risk Alert',
+      message: 'High AI-generation risk detected on "shot.jpg" by John Peter Codilla. Administrator review required.',
+      is_read: true,
+      category: 'ai_detection',
+      priority: 'high',
+      action_type: 'review_media',
+      action_ref_id: 12,
+      created_at: '2026-05-01T08:30:00.000Z',
+    })
+    expect(resolved.title).toBe('John Peter Codilla: Media Integrity Alert')
+    expect(resolved.message).toBe('Media integrity review completed.')
+    expect(resolved.resolved).toBe(true)
   })
 })

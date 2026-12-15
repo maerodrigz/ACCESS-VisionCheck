@@ -136,9 +136,13 @@ export function parseNotification(raw: Record<string, unknown>): AdminNotificati
   const actionRefId = raw.action_ref_id != null ? Number(raw.action_ref_id) : null
   const storedTitle = String(raw.title ?? 'Notification')
   const storedMessage = String(raw.message ?? raw.body ?? '')
-  const display = formatAdminNotificationCopy(storedTitle, storedMessage)
   const unread = raw.is_read !== true
   const integrity = category === 'ai_detection' && actionType === 'review_media'
+  const display = formatAdminNotificationCopy(storedTitle, storedMessage, {
+    category,
+    actionType,
+    resolved: integrity && !unread,
+  })
   return {
     id: Number(raw.id ?? -1),
     title: display.title,

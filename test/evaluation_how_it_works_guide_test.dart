@@ -20,7 +20,9 @@ void main() {
     expect(find.text('3. AI-Powered Analysis'), findsOneWidget);
     expect(find.text('4. View Your Results'), findsOneWidget);
     expect(find.textContaining('Evaluate Photo or Evaluate Video'), findsOneWidget);
-    expect(find.textContaining('AI Score'), findsOneWidget);
+    expect(find.textContaining('AI risk'), findsOneWidget);
+    expect(find.textContaining('AI detection classification'), findsOneWidget);
+    expect(find.textContaining('AI Score'), findsNothing);
     expect(find.text('Start AI Evaluation'), findsNothing);
     expect(find.textContaining('EfficientNet'), findsNothing);
     expect(

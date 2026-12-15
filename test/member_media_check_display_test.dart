@@ -33,7 +33,7 @@ void main() {
       expect(check.statusLabel, 'Reupload Required');
     });
 
-    test('under review when requiresReviewFlag', () {
+    test('requires manual review when requiresReviewFlag', () {
       const ai = AiDetectionResult(
         verdict: 'authentic',
         confidence: 0.99,
@@ -49,10 +49,10 @@ void main() {
         automated: ai,
         evaluationResult: _result(ai, showQuality: false),
       );
-      expect(check.statusLabel, 'Under Review');
+      expect(check.statusLabel, 'Requires Manual Review');
     });
 
-    test('no major concerns when auto-cleared', () {
+    test('no AI detected when auto-cleared', () {
       const ai = AiDetectionResult(
         verdict: 'authentic',
         confidence: 0.99,
@@ -68,10 +68,10 @@ void main() {
         adminReviewStatus: 'automated_low_ai_risk',
         evaluationResult: _result(ai),
       );
-      expect(check.statusLabel, 'No Major Concerns');
+      expect(check.statusLabel, 'No AI Detected');
     });
 
-    test('needs attention when admin rejected', () {
+    test('rejected when admin rejected', () {
       const ai = AiDetectionResult(
         verdict: 'authentic',
         confidence: 0.9,
@@ -82,13 +82,14 @@ void main() {
         automated: ai,
         adminReviewStatus: 'rejected',
       );
-      expect(check.statusLabel, 'Needs Attention');
+      expect(check.statusLabel, 'Rejected');
     });
 
-    test('needs attention when flagged as ai generated', () {
+    test('AI Detected when flagged as ai generated', () {
       const ai = AiDetectionResult(
         verdict: 'ai_generated',
         confidence: 0.95,
+        riskLevel: 'high',
         detail: 'flagged',
         isFinal: true,
       );
@@ -96,7 +97,7 @@ void main() {
         automated: ai,
         evaluationResult: _result(ai, showQuality: false),
       );
-      expect(check.statusLabel, 'Needs Attention');
+      expect(check.statusLabel, 'AI Detected');
     });
   });
 }

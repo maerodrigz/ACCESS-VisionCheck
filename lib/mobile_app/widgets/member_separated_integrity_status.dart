@@ -5,7 +5,7 @@ import 'package:access_mobile/shared/models/photo_evaluation_result.dart';
 import 'package:access_mobile/shared/themes/theme.dart';
 import 'package:access_mobile/shared/utils/member_integrity_display.dart';
 
-/// Compact three-row strip: AI Risk, Source Provenance, Admin Verification.
+/// Compact three-row strip: AI Detection, Source Provenance, Admin Verification.
 /// Display only; does not change review, XP, or scoring rules.
 class MemberSeparatedIntegrityStatusStrip extends StatelessWidget {
   const MemberSeparatedIntegrityStatusStrip({
@@ -21,7 +21,7 @@ class MemberSeparatedIntegrityStatusStrip extends StatelessWidget {
   final String? adminReviewStatus;
   final bool dense;
 
-  /// When true, show the backend AI score beside the AI Risk label.
+  /// Legacy flag; raw AI Score companion text is no longer shown in member UI.
   final bool showAiScore;
 
   /// When true, omit outer card chrome (for nesting inside Media Check).
@@ -47,11 +47,11 @@ class MemberSeparatedIntegrityStatusStrip extends StatelessWidget {
         ),
         SizedBox(height: dense ? 8 : 10),
         _StatusRow(
-          label: 'AI Risk',
+          label: 'AI Detection',
           value: status.aiRiskLabel,
           color: _aiColor(status.aiRiskLabel),
           dense: dense,
-          companion: showAiScore ? memberFacingAiScoreLine(automated) : null,
+          companion: null,
         ),
         SizedBox(height: dense ? 6 : 8),
         _StatusRow(
@@ -92,8 +92,11 @@ class MemberSeparatedIntegrityStatusStrip extends StatelessWidget {
   }
 
   Color _aiColor(String label) {
-    if (label.contains('High')) return kRed;
-    if (label == 'Needs Review' || label.contains('unavailable') || label.contains('pending')) {
+    if (label == 'AI Detected') return kRed;
+    if (label == 'Suspicious' ||
+        label == 'Requires Manual Review' ||
+        label.contains('unavailable') ||
+        label.contains('pending')) {
       return kYellow;
     }
     return kGreen;

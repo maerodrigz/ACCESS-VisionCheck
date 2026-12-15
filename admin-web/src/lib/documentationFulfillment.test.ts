@@ -65,7 +65,7 @@ describe('canMarkRequestCompleted', () => {
     message: 'Missing required video submission.',
   }
 
-  it('hides Mark completed when a required type is missing', () => {
+  it('blocks auto-complete readiness when a required type is missing', () => {
     expect(
       canMarkRequestCompleted({
         displayStatus: 'approved',
@@ -77,7 +77,7 @@ describe('canMarkRequestCompleted', () => {
     expect(fulfillmentHint(missingVideo)).toBe('Missing required video submission.')
   })
 
-  it('enables Mark completed when fulfillment is complete', () => {
+  it('reports auto-complete readiness when fulfillment is complete', () => {
     expect(
       canMarkRequestCompleted({
         displayStatus: 'approved',
@@ -88,7 +88,7 @@ describe('canMarkRequestCompleted', () => {
     ).toBe(true)
   })
 
-  it('does not use event date (upcoming still enabled when fulfilled)', () => {
+  it('does not use event date (upcoming still ready when fulfilled)', () => {
     // Event date is intentionally not an argument; fulfillment alone controls the gate.
     expect(
       canMarkRequestCompleted({
@@ -100,7 +100,7 @@ describe('canMarkRequestCompleted', () => {
     ).toBe(true)
   })
 
-  it('does not enable while loading or on error', () => {
+  it('is not ready while loading or on error', () => {
     expect(
       canMarkRequestCompleted({
         displayStatus: 'approved',

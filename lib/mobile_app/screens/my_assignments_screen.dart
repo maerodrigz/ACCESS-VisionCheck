@@ -323,7 +323,7 @@ class _AssignmentCard extends StatelessWidget {
           ] else if (_isAccepted(task.status)) ...[
             Text(
               memberCanUploadCoverage(task)
-                  ? 'You confirmed coverage for this event. Upload your ${_uploadHint(task)} so they appear in the Media Gallery.'
+                  ? 'You confirmed coverage for this event. Upload your ${_uploadHint(task)}. An administrator must approve each file before documentation is complete.'
                   : 'You confirmed coverage for this event.',
               style: memberDashboardBodyStyle.copyWith(fontSize: 12, color: kGreen),
             ),

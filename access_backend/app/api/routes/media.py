@@ -22,6 +22,7 @@ from app.models.media_file import MediaFile
 from app.models.media_constants import (
     APPROVAL_APPROVED,
     APPROVAL_NOT_APPLICABLE,
+    APPROVAL_PENDING,
     FB_NOT_PUBLISHED,
     MEDIA_CATEGORY_EVENT,
     MEDIA_CATEGORY_EVALUATION,
@@ -459,7 +460,10 @@ async def upload_media(
         display_name = (file_name or file.filename or "upload").strip()[:255]
     file_type = "video" if is_video else "photo"
 
-    approval_status = APPROVAL_NOT_APPLICABLE
+    # Event docs require admin approve/reject. Practice evaluations skip that gate.
+    approval_status = (
+        APPROVAL_PENDING if media_category == MEDIA_CATEGORY_EVENT else APPROVAL_NOT_APPLICABLE
+    )
     evaluation_file_hash: str | None = None
 
     if media_category == MEDIA_CATEGORY_EVALUATION:

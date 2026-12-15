@@ -88,7 +88,7 @@ export function fulfillmentHint(fulfillment: DocumentationFulfillment | null): s
   if (fulfillment.complete) return null
   if (fulfillment.message) return fulfillment.message
   if (fulfillment.fallbackAny) {
-    return 'At least one eligible event documentation submission is required before marking completed.'
+    return 'At least one admin-approved event documentation file is required before the request can complete.'
   }
   const missing = fulfillment.missingTypes
   if (missing.includes('photo') && missing.includes('video')) {
@@ -99,6 +99,7 @@ export function fulfillmentHint(fulfillment: DocumentationFulfillment | null): s
   return 'Required documentation submissions are incomplete.'
 }
 
+/** True when an approved request's media fulfillment is ready for auto-completion. */
 export function canMarkRequestCompleted(input: {
   displayStatus: string
   rawStatus: string

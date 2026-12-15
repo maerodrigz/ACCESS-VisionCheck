@@ -1,6 +1,6 @@
 from datetime import date, datetime, time, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.assignment_constants import (
@@ -103,18 +103,25 @@ def sync_calendar_from_request(
     _apply_request_schedule_to_event(event, request)
     member_id, cal_status = _event_status_from_assignments(db, request.id)
     event.assigned_member_id = member_id
-    event.status = cal_status
+    # Request completion is distinct from assignment status; calendar follows request.
+    event.status = "completed" if req_status == "completed" else cal_status
     db.flush()
     return event
 
 
+# Campus calendar shows open approved coverage only (not historical completed).
+# Assignment / requestor scopes also include completed so Members and orgs keep history.
+_CAMPUS_REQUEST_STATUSES = frozenset({"approved"})
+_HISTORY_REQUEST_STATUSES = frozenset({"approved", "completed"})
+
+
 def list_member_events(db: Session) -> list[EventCalendar]:
-    """Approved, active campus events (internal building block for scoped lists)."""
+    """Active campus events (approved requests only; completed stay on assignment history)."""
     rows = list_events(db)
     approved: list[EventCalendar] = []
     for event in rows:
         req = event.request
-        if req is not None and (req.status or "").lower() != "approved":
+        if req is not None and (req.status or "").lower() not in _CAMPUS_REQUEST_STATUSES:
             continue
         if (event.status or "").lower() in {"cancelled", "canceled"}:
             continue
@@ -134,7 +141,7 @@ _MEMBER_ASSIGNMENT_STATUSES = (
 def list_events_for_member_assignments(
     db: Session, member_id: int
 ) -> list[tuple[EventCalendar, RequestAssignment]]:
-    """Calendar rows where [member_id] has a non-declined assignment on an approved request."""
+    """Calendar rows for this member's assignments on approved or completed requests."""
     rows = list(
         db.scalars(
             select(EventCalendar)
@@ -153,7 +160,7 @@ def list_events_for_member_assignments(
             .where(
                 RequestAssignment.member_id == member_id,
                 RequestAssignment.status.in_(_MEMBER_ASSIGNMENT_STATUSES),
-                DocumentationRequest.status.ilike("approved"),
+                func.lower(DocumentationRequest.status).in_(_HISTORY_REQUEST_STATUSES),
             )
             .order_by(EventCalendar.start_date.asc(), EventCalendar.start_time.asc())
         ).unique()
@@ -182,6 +189,7 @@ def list_events_for_member_assignments(
 
 
 def list_events_for_requestor(db: Session, requestor_id: int) -> list[EventCalendar]:
+    """Requestor calendar: approved and completed documentation requests (history kept)."""
     rows = list(
         db.scalars(
             select(EventCalendar)
@@ -194,7 +202,7 @@ def list_events_for_requestor(db: Session, requestor_id: int) -> list[EventCalen
             )
             .where(
                 DocumentationRequest.requestor_id == requestor_id,
-                DocumentationRequest.status.ilike("approved"),
+                func.lower(DocumentationRequest.status).in_(_HISTORY_REQUEST_STATUSES),
             )
             .order_by(EventCalendar.start_date.asc(), EventCalendar.start_time.asc())
         ).unique()

@@ -108,7 +108,7 @@ def _media(
     request_id: int,
     uploader_id: int,
     file_type: str = "photo",
-    approval_status: str = APPROVAL_NOT_APPLICABLE,
+    approval_status: str = APPROVAL_PENDING,
     media_category: str = MEDIA_CATEGORY_EVENT,
     file_name: str = "shot.jpg",
 ) -> MediaFile:
@@ -161,16 +161,44 @@ def test_evaluate_fallback_requires_any_eligible_media(db: Session) -> None:
     assert summary.complete is False
     assert "at least one eligible" in (summary.message or "").lower()
 
-    _media(db, request_id=req.id, uploader_id=org.id, file_type="photo")
+    _media(
+        db,
+        request_id=req.id,
+        uploader_id=org.id,
+        file_type="photo",
+        approval_status=APPROVAL_APPROVED,
+    )
     summary2 = evaluate_fulfillment(db, req)
     assert summary2.complete is True
     assert summary2.eligible_count == 1
 
 
+def test_evaluate_legacy_not_applicable_does_not_count(db: Session) -> None:
+    """Existing not_applicable rows are preserved but do not fulfill requirements."""
+    org = _user(db, "na-org@example.com")
+    req = _request(db, org, requirements="Coverage needed: Photo")
+    _media(
+        db,
+        request_id=req.id,
+        uploader_id=org.id,
+        file_type="photo",
+        approval_status=APPROVAL_NOT_APPLICABLE,
+    )
+    summary = evaluate_fulfillment(db, req)
+    assert summary.complete is False
+    assert summary.eligible_count == 0
+
+
 def test_evaluate_photo_and_video_missing_video(db: Session) -> None:
     org = _user(db, "pv-org@example.com")
     req = _request(db, org, requirements="Coverage needed: Photo and Video")
-    _media(db, request_id=req.id, uploader_id=org.id, file_type="photo")
+    _media(
+        db,
+        request_id=req.id,
+        uploader_id=org.id,
+        file_type="photo",
+        approval_status=APPROVAL_APPROVED,
+    )
     summary = evaluate_fulfillment(db, req)
     assert summary.complete is False
     assert summary.missing_types == ("video",)
@@ -265,7 +293,7 @@ def _admin_client(db: Session) -> tuple[TestClient, User]:
     return TestClient(app, base_url="http://127.0.0.1"), admin
 
 
-def test_patch_completed_photo_future_date_success(db: Session) -> None:
+def test_patch_completed_manual_disallowed_even_when_fulfilled(db: Session) -> None:
     client, admin = _admin_client(db)
     org = _user(db, "ok-org@example.com")
     req = _request(
@@ -274,34 +302,32 @@ def test_patch_completed_photo_future_date_success(db: Session) -> None:
         requirements="Coverage needed: Photo",
         event_date=date.today() + timedelta(days=40),
     )
-    _media(db, request_id=req.id, uploader_id=admin.id, approval_status=APPROVAL_NOT_APPLICABLE)
+    _media(db, request_id=req.id, uploader_id=admin.id, approval_status=APPROVAL_APPROVED)
 
-    with (
-        patch("app.crud.event_calendar.sync_calendar_from_request") as sync_cal,
-        patch(
-            "app.services.notification_events.notify_documentation_request_status"
-        ) as notify,
-    ):
-        sync_cal.return_value = None
-        resp = client.patch(f"/api/service-requests/{req.id}", json={"status": "Completed"})
-
-    assert resp.status_code == 200, resp.text
+    resp = client.patch(f"/api/service-requests/{req.id}", json={"status": "Completed"})
+    assert resp.status_code == 400
+    detail = str(resp.json().get("detail", "")).lower()
+    assert "manual completion" in detail
     db.refresh(req)
-    assert req.status == "completed"
-    sync_cal.assert_called_once()
-    notify.assert_called_once()
-    assert notify.call_args.kwargs.get("status") == "Completed" or notify.call_args.args[4] == "Completed"
+    assert req.status == "approved"
 
 
 def test_patch_completed_photo_video_missing_video(db: Session) -> None:
     client, admin = _admin_client(db)
     org = _user(db, "miss-v@example.com")
     req = _request(db, org, requirements="Coverage needed: Photo and Video")
-    _media(db, request_id=req.id, uploader_id=admin.id, file_type="photo")
+    _media(
+        db,
+        request_id=req.id,
+        uploader_id=admin.id,
+        file_type="photo",
+        approval_status=APPROVAL_APPROVED,
+    )
 
     resp = client.patch(f"/api/service-requests/{req.id}", json={"status": "Completed"})
     assert resp.status_code == 400
-    assert "video" in str(resp.json().get("detail", "")).lower()
+    detail = str(resp.json().get("detail", "")).lower()
+    assert "manual completion" in detail
     db.refresh(req)
     assert req.status == "approved"
 
@@ -312,6 +338,7 @@ def test_patch_completed_no_media(db: Session) -> None:
     req = _request(db, org, requirements="Coverage needed: Photo")
     resp = client.patch(f"/api/service-requests/{req.id}", json={"status": "Completed"})
     assert resp.status_code == 400
+    assert "manual completion" in str(resp.json().get("detail", "")).lower()
     db.refresh(req)
     assert req.status == "approved"
 
@@ -376,18 +403,17 @@ def test_patch_completed_assignment_without_media_fails(db: Session) -> None:
     assert resp.status_code == 400
 
 
-def test_patch_completed_media_without_assignment_succeeds(db: Session) -> None:
+def test_patch_completed_media_without_assignment_still_disallowed(db: Session) -> None:
     client, admin = _admin_client(db)
     org = _user(db, "no-assign@example.com")
     req = _request(db, org, requirements="Coverage needed: Photo")
     _media(db, request_id=req.id, uploader_id=admin.id, approval_status=APPROVAL_APPROVED)
 
-    with (
-        patch("app.crud.event_calendar.sync_calendar_from_request", return_value=None),
-        patch("app.services.notification_events.notify_documentation_request_status"),
-    ):
-        resp = client.patch(f"/api/service-requests/{req.id}", json={"status": "Completed"})
-    assert resp.status_code == 200, resp.text
+    resp = client.patch(f"/api/service-requests/{req.id}", json={"status": "Completed"})
+    assert resp.status_code == 400
+    assert "manual completion" in str(resp.json().get("detail", "")).lower()
+    db.refresh(req)
+    assert req.status == "approved"
 
 
 def test_upload_does_not_auto_complete(db: Session) -> None:
@@ -417,7 +443,13 @@ def test_get_service_request_includes_fulfillment(db: Session) -> None:
     client, admin = _admin_client(db)
     org = _user(db, "get-org@example.com")
     req = _request(db, org, requirements="Coverage needed: Video")
-    _media(db, request_id=req.id, uploader_id=admin.id, file_type="video")
+    _media(
+        db,
+        request_id=req.id,
+        uploader_id=admin.id,
+        file_type="video",
+        approval_status=APPROVAL_APPROVED,
+    )
 
     from app.api.deps import require_approved
 
@@ -430,3 +462,47 @@ def test_get_service_request_includes_fulfillment(db: Session) -> None:
     body = resp.json()
     assert body["fulfillment"]["complete"] is True
     assert "video" in body["fulfillment"]["required_types"]
+
+
+def test_auto_complete_on_media_approval_idempotent(db: Session) -> None:
+    from app.crud import media as media_crud
+    from app.services.documentation_request_auto_complete import (
+        maybe_auto_complete_documentation_request,
+    )
+
+    org = _user(db, "auto-org@example.com")
+    admin = _user(db, "auto-admin@example.com", role_name="Admin")
+    req = _request(
+        db,
+        org,
+        requirements="Coverage needed: Photo",
+        event_date=date.today() + timedelta(days=30),
+    )
+    media = _media(
+        db,
+        request_id=req.id,
+        uploader_id=admin.id,
+        approval_status=APPROVAL_PENDING,
+    )
+
+    with patch(
+        "app.services.notification_events.notify_documentation_request_status"
+    ) as notify:
+        assert maybe_auto_complete_documentation_request(db, req.id) is False
+        db.refresh(req)
+        assert req.status == "approved"
+
+        media_crud.set_approval(db, media, status=APPROVAL_APPROVED)
+        assert maybe_auto_complete_documentation_request(db, req.id) is True
+        db.refresh(req)
+        assert req.status == "completed"
+        notify.assert_called_once()
+
+        from app.crud import event_calendar as event_cal_crud
+
+        cal = event_cal_crud.get_event_for_request(db, req.id)
+        assert cal is not None
+        assert (cal.status or "").lower() == "completed"
+
+        assert maybe_auto_complete_documentation_request(db, req.id) is False
+        assert notify.call_count == 1

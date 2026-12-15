@@ -287,12 +287,16 @@ def update_service_request_status(
                 detail="Rejection reason is required (at least 8 characters)",
             )
     if status == "completed":
-        from app.services.documentation_request_fulfillment import assert_can_mark_completed
-
-        try:
-            assert_can_mark_completed(db, row)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        # Completion is automatic when approved event media fulfills requirements.
+        # Do not allow PATCH to bypass or force completed (including when already fulfilled).
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Manual completion is no longer allowed. "
+                "Documentation requests complete automatically when all required "
+                "event media are admin-approved."
+            ),
+        )
     req_crud.update_status(db, row, body.status, body.rejection_reason)
     row = req_crud.get(db, request_id)
     assert row is not None

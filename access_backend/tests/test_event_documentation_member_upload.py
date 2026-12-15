@@ -339,7 +339,7 @@ def test_auth_completed_request_rejects_member_upload(db: Session) -> None:
             db, user=member, request_id=req.id, is_video=False
         )
     assert exc.value.status_code == 403
-    assert exc.value.detail["code"] == "request_not_open"
+    assert exc.value.detail["code"] == "request_completed"
 
 
 def test_http_completed_request_rejects_upload(
@@ -360,6 +360,53 @@ def test_http_completed_request_rejects_upload(
         content_type="image/jpeg",
     )
     assert resp.status_code == 403, resp.text
+    detail = resp.json().get("detail")
+    if isinstance(detail, dict):
+        assert detail.get("code") == "request_completed"
+
+
+def test_admin_late_upload_on_completed_stays_pending_and_does_not_reopen(
+    db: Session, tmp_path: Path, monkeypatch
+) -> None:
+    """Admin correction path: completed request accepts upload; media pending; status unchanged."""
+    monkeypatch.setattr("app.config.settings.upload_dir", str(tmp_path / "uploads"))
+    admin = _user(db, "hadminlate@ex.com", role_name=RoleName.ADMIN)
+    org = _user(db, "holate@ex.com", role_name=RoleName.ORGANIZATION)
+    req = _request(db, org, status="completed")
+
+    assert (
+        assert_event_documentation_upload_authorized(
+            db, user=admin, request_id=req.id, is_video=False
+        )
+        is None
+    )
+
+    client = _client_as(db, admin)
+    resp = _upload(
+        client,
+        request_id=req.id,
+        filename="correction.jpg",
+        content=_MIN_JPEG,
+        content_type="image/jpeg",
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    media = db.get(MediaFile, body["id"])
+    assert media is not None
+    assert media.approval_status == "pending"
+    db.refresh(req)
+    assert req.status == "completed"
+
+    from app.services.documentation_request_auto_complete import (
+        maybe_auto_complete_documentation_request,
+    )
+    from app.crud import media as media_crud
+    from app.models.media_constants import APPROVAL_APPROVED
+
+    media_crud.set_approval(db, media, status=APPROVAL_APPROVED)
+    assert maybe_auto_complete_documentation_request(db, req.id) is False
+    db.refresh(req)
+    assert req.status == "completed"
 
 
 def test_http_tasks_exposes_request_status_completed(db: Session) -> None:
@@ -438,6 +485,7 @@ def test_http_photographer_photo_ok(db: Session, tmp_path: Path, monkeypatch) ->
     row = db.get(MediaFile, body["id"])
     assert row is not None
     assert row.media_category == "event_documentation"
+    assert row.approval_status == "pending"
 
 
 def test_http_bulk_session_multiple_photos_same_request_id(

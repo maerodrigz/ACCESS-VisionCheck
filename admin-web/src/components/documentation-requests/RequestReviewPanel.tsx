@@ -15,7 +15,6 @@ import { useToast } from '../../context/ToastContext'
 import type { DocumentationRequestItem } from '../../lib/documentationRequests'
 import { formatRequestTimeRange, requestRefLabel } from '../../lib/documentationRequests'
 import {
-  canMarkRequestCompleted,
   fulfillmentHint,
   parseFulfillmentPayload,
   type DocumentationFulfillment,
@@ -59,7 +58,6 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
   const [rejectReason, setRejectReason] = useState('')
   const [showReject, setShowReject] = useState(false)
   const [showApproveConfirm, setShowApproveConfirm] = useState(false)
-  const [showCompleteConfirm, setShowCompleteConfirm] = useState(false)
   const [showResubmitConfirm, setShowResubmitConfirm] = useState(false)
   const [showArchiveConfirm, setShowArchiveConfirm] = useState(false)
   const [showRestoreConfirm, setShowRestoreConfirm] = useState(false)
@@ -164,25 +162,6 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
     }
   }
 
-  async function markCompleted() {
-    setSubmitting(true)
-    setError(null)
-    try {
-      await setRequestStatus(item.id, 'Completed')
-      setItem((prev) => ({
-        ...prev,
-        rawStatus: 'Completed',
-        displayStatus: 'completed',
-      }))
-      setShowCompleteConfirm(false)
-      await onUpdated()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not mark request completed')
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
   async function archiveCompletedRequest() {
     setSubmitting(true)
     setError(null)
@@ -235,12 +214,7 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
   const canApprove = item.displayStatus === 'pending'
   const canReject = item.displayStatus === 'pending'
   const eventDateReached = isEventDateReached(item.eventDate)
-  const canMarkCompleted = canMarkRequestCompleted({
-    displayStatus: item.displayStatus,
-    rawStatus: item.rawStatus,
-    fulfillment,
-    fulfillmentState,
-  })
+  const docsFulfilled = fulfillmentState === 'ready' && fulfillment?.complete === true
   const incompleteFulfillmentHint = fulfillmentHint(fulfillment)
   const showTeamPanel =
     item.displayStatus === 'approved' ||
@@ -261,7 +235,7 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
   const canRestoreRequest = item.displayStatus === 'archived'
   const showRequestActions = canArchiveRequest || canRestoreRequest
   const hasFooterActions =
-    canApprove || canReject || showReject || canMarkCompleted || item.displayStatus === 'rejected'
+    canApprove || canReject || showReject || item.displayStatus === 'rejected'
 
   return (
     <>
@@ -374,16 +348,6 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
                   Confirm reject
                 </button>
               )}
-              {canMarkCompleted && (
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => setShowCompleteConfirm(true)}
-                  className="rounded-xl bg-[var(--color-accent-blue)] px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
-                >
-                  Mark completed
-                </button>
-              )}
               {item.displayStatus === 'rejected' && (
                 <button
                   type="button"
@@ -474,22 +438,22 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
 
         {showCompletionHint && fulfillmentState === 'error' ? (
           <div className="rounded-xl border border-[var(--color-border)] px-3 py-2.5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
-            Could not verify documentation submissions. Mark completed stays unavailable until the
-            check succeeds.
+            Could not verify documentation submissions. Approve event media in Media Gallery when
+            files are ready for review.
           </div>
         ) : null}
 
-        {showCompletionHint && fulfillmentState === 'ready' && !canMarkCompleted ? (
+        {showCompletionHint && fulfillmentState === 'ready' && !docsFulfilled ? (
           <div className="rounded-xl border border-[var(--color-border)] px-3 py-2.5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
             {incompleteFulfillmentHint ??
-              'Upload the required event documentation before marking completed.'}
+              'Required event documentation must be uploaded and approved in Media Gallery. The request completes automatically when all requirements are approved.'}
           </div>
         ) : null}
 
-        {showCompletionHint && canMarkCompleted && !eventDateReached ? (
+        {showCompletionHint && docsFulfilled ? (
           <div className="rounded-xl border border-[var(--color-border)] px-3 py-2.5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
-            Scheduled event date is {item.eventDateLabel}. Required documentation is on file, so you
-            may mark completed even though the event date is still upcoming.
+            Required documentation is approved. This request will complete automatically (refresh if
+            status has not updated yet). Event date does not block completion.
           </div>
         ) : null}
 
@@ -519,17 +483,6 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
         loading={submitting}
         onConfirm={approve}
         onCancel={() => setShowApproveConfirm(false)}
-      />
-
-      <AdminConfirmDialog
-        open={showCompleteConfirm}
-        title="Mark documentation completed?"
-        message={`Confirm that documentation for "${item.eventTitle}" is finished (use your judgment for multi-day or extended events). The requestor will be notified.`}
-        confirmLabel="Mark completed"
-        tone="success"
-        loading={submitting}
-        onConfirm={markCompleted}
-        onCancel={() => setShowCompleteConfirm(false)}
       />
 
       <AdminConfirmDialog

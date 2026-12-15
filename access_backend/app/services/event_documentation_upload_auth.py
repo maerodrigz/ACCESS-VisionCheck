@@ -43,14 +43,15 @@ def assert_event_documentation_upload_authorized(
 ) -> RequestAssignment | None:
     """Authorize linking an upload to ``request_id``.
 
-    Admins skip assignment checks (Media Library workflow).
-    Members must own an accepted/in-progress assignment; file type must match role.
+    Admins may upload for Media Library corrections, including after the request is
+    ``completed``. New event files still start as ``approval_status=pending`` and
+    must be admin-approved; completion is not reopened by late uploads.
+
+    Members must own an accepted/in-progress assignment on an ``approved`` request;
+    file type must match role. Completed requests reject member uploads.
 
     Returns the authorizing assignment for members, or ``None`` for admins.
     """
-    if _role_name(user) == RoleName.ADMIN:
-        return None
-
     req = request_crud.get(db, request_id)
     if req is None:
         raise EventDocUploadAuthError(
@@ -58,7 +59,31 @@ def assert_event_documentation_upload_authorized(
             {"code": "request_not_found", "message": "Documentation request not found."},
         )
 
+    if _role_name(user) == RoleName.ADMIN:
+        # Admin correction path: approved or completed requests only.
+        status = (req.status or "").strip().lower()
+        if status not in ("approved", "completed"):
+            raise EventDocUploadAuthError(
+                403,
+                {
+                    "code": "request_not_open",
+                    "message": "Event media can only be attached to approved or completed documentation requests.",
+                },
+            )
+        return None
+
     status = (req.status or "").strip().lower()
+    if status == "completed":
+        raise EventDocUploadAuthError(
+            403,
+            {
+                "code": "request_completed",
+                "message": (
+                    "This documentation request is complete. "
+                    "Ask an administrator to add late or replacement files."
+                ),
+            },
+        )
     if status != "approved":
         raise EventDocUploadAuthError(
             403,

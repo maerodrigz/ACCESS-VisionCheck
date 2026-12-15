@@ -108,8 +108,7 @@ def get_event_detail(
         raise HTTPException(status_code=404, detail="Event not found")
 
     req = event.request
-    if req is not None and (req.status or "").lower() != "approved":
-        raise HTTPException(status_code=404, detail="Event not found")
+    req_status = (req.status or "").lower() if req is not None else None
     if (event.status or "").lower() in {"cancelled", "canceled"}:
         raise HTTPException(status_code=404, detail="Event not found")
 
@@ -118,14 +117,24 @@ def get_event_detail(
     if role == RoleName.MEMBER:
         assignment = event_crud.member_has_assignment_on_event(db, current_user.id, event)
         if assignment is not None:
+            # Assigned members may open approved or completed coverage history.
+            if req is not None and req_status not in ("approved", "completed"):
+                raise HTTPException(status_code=404, detail="Event not found")
             return EventMemberAssignmentOut(
                 **event_crud.event_to_member_assignment_json(event, assignment)
             )
+        # Campus detail: active approved events only (completed lives on assignments scope).
+        if req is not None and req_status != "approved":
+            raise HTTPException(status_code=404, detail="Event not found")
         return EventCampusOut(**event_crud.event_to_campus_json(event))
 
     if role == RoleName.ORGANIZATION:
         if event_crud.requestor_owns_event(event, current_user.id):
+            if req is not None and req_status not in ("approved", "completed"):
+                raise HTTPException(status_code=404, detail="Event not found")
             return EventRequestorOut(**event_crud.event_to_requestor_json(event))
+        if req is not None and req_status != "approved":
+            raise HTTPException(status_code=404, detail="Event not found")
         return EventCampusOut(**event_crud.event_to_campus_json(event))
 
     raise HTTPException(status_code=403, detail="Not allowed.")

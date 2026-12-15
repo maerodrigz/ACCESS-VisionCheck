@@ -1,8 +1,9 @@
-"""Fulfillment checks for marking documentation requests completed.
+"""Fulfillment checks for documentation request completion.
 
-Completion depends on eligible event-documentation media matching the
-request's coverage requirements (Photo / Video), not on event date or
-assignment acceptance.
+Eligible media must be event documentation with approval_status=approved.
+Pending, rejected, and legacy not_applicable rows do not count (legacy rows
+are left unchanged; admins must approve them explicitly if they should count).
+Event date and assignment acceptance do not affect fulfillment.
 """
 
 from __future__ import annotations
@@ -18,7 +19,6 @@ from app.models.archive import Archive
 from app.models.documentation_request import DocumentationRequest
 from app.models.media_constants import (
     APPROVAL_APPROVED,
-    APPROVAL_NOT_APPLICABLE,
     MEDIA_CATEGORY_EVENT,
 )
 from app.models.media_file import MediaFile
@@ -113,18 +113,14 @@ def _normalize_file_type(file_type: str | None) -> str | None:
 
 
 def list_eligible_event_media(db: Session, request_id: int) -> list[MediaFile]:
-    """Event documentation media that counts toward fulfillment."""
+    """Event documentation media that counts toward fulfillment (approved only)."""
     archived_ids = select(Archive.media_id)
     rows = list(
         db.scalars(
             select(MediaFile)
             .where(MediaFile.request_id == request_id)
             .where(MediaFile.media_category == MEDIA_CATEGORY_EVENT)
-            .where(
-                MediaFile.approval_status.in_(
-                    (APPROVAL_APPROVED, APPROVAL_NOT_APPLICABLE)
-                )
-            )
+            .where(MediaFile.approval_status == APPROVAL_APPROVED)
             .where(~MediaFile.id.in_(archived_ids))
             .where(MediaFile.storage_removed_at.is_(None))
             .order_by(MediaFile.uploaded_at.desc())

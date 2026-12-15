@@ -267,6 +267,68 @@ def test_member_id_query_rejected(client: TestClient, db: Session) -> None:
     assert r.status_code == 422
 
 
+def test_member_assignments_include_completed_request_history(
+    client: TestClient, db: Session
+) -> None:
+    org = _user(db, "optc-hist-org@example.com", "Organization")
+    member = _user(db, "optc-hist-m@example.com", "Member")
+    admin = _user(db, "optc-hist-a@example.com", "Admin")
+    req = _request(db, org, title="Done Event", status="approved")
+    assignment_crud.create_assignment(
+        db, request=req, member_id=member.id, assigned_by=admin.id, task_role="photographer"
+    )
+    req.status = "completed"
+    db.commit()
+    event_cal_crud.sync_calendar_from_request(db, req)
+    db.commit()
+
+    tok = _token_for(db, member)
+    r = client.get(
+        "/api/events?scope=assignments",
+        headers={"Authorization": f"Bearer {tok}"},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body) == 1
+    assert body[0]["title"] == "Done Event"
+    assert body[0]["assignment_id"] is not None
+
+    event_id = event_cal_crud.get_event_for_request(db, req.id).id
+    detail = client.get(
+        f"/api/events/{event_id}",
+        headers={"Authorization": f"Bearer {tok}"},
+    )
+    assert detail.status_code == 200
+    assert detail.json()["title"] == "Done Event"
+    assert detail.json().get("assignment_id") is not None
+
+    campus = client.get(
+        "/api/events?scope=campus",
+        headers={"Authorization": f"Bearer {tok}"},
+    )
+    assert campus.status_code == 200
+    campus_titles = {row["title"] for row in campus.json()}
+    assert "Done Event" not in campus_titles
+
+
+def test_requestor_my_requests_include_completed(client: TestClient, db: Session) -> None:
+    org = _user(db, "optc-org-done@example.com", "Organization")
+    req = _request(db, org, title="Org Done", status="approved")
+    req.status = "completed"
+    db.commit()
+    event_cal_crud.sync_calendar_from_request(db, req)
+    db.commit()
+
+    tok = _token_for(db, org)
+    r = client.get(
+        "/api/events?scope=my-requests",
+        headers={"Authorization": f"Bearer {tok}"},
+    )
+    assert r.status_code == 200
+    titles = {row["title"] for row in r.json()}
+    assert "Org Done" in titles
+
+
 def test_approve_and_assign_still_one_calendar_row(db: Session) -> None:
     org = _user(db, "optc10-org@example.com", "Organization")
     member = _user(db, "optc10-member@example.com", "Member")

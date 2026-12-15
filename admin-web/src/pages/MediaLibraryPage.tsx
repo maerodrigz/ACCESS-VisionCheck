@@ -18,7 +18,6 @@ import {
 import { ApiError } from '../api/client'
 import {
   bulkPublishEventMediaToFacebook,
-  checkFacebookConnection,
   fetchEventMedia,
   fetchFacebookConfigStatus,
   fetchFacebookPublishHistory,
@@ -26,7 +25,6 @@ import {
   type FacebookConfigStatus,
   type FacebookHistoryEntry,
 } from '../api/eventMedia'
-import { FacebookConnectionHealth } from '../components/media-library/FacebookConnectionHealth'
 import { AdminCard } from '../components/AdminCard'
 import { AdminErrorBanner } from '../components/AdminAlert'
 import { AdminFeatureHeader } from '../components/AdminFeatureHeader'
@@ -86,8 +84,6 @@ export function MediaLibraryPage() {
   const [requests, setRequests] = useState<Record<string, unknown>[]>([])
   const [fbHistory, setFbHistory] = useState<FacebookHistoryEntry[]>([])
   const [fbConfig, setFbConfig] = useState<FacebookConfigStatus | null>(null)
-  const [fbChecking, setFbChecking] = useState(false)
-  const [fbExtrasLoading, setFbExtrasLoading] = useState(false)
   const [loading, setLoading] = useState(true)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -115,7 +111,6 @@ export function MediaLibraryPage() {
   const [moveAlbumItems, setMoveAlbumItems] = useState<MediaAsset[] | null>(null)
   const [dialogBusy, setDialogBusy] = useState(false)
   const loadFacebookExtras = useCallback(async () => {
-    setFbExtrasLoading(true)
     try {
       const [history, fbStatus] = await Promise.all([
         fetchFacebookPublishHistory(30).catch(() => [] as FacebookHistoryEntry[]),
@@ -125,30 +120,9 @@ export function MediaLibraryPage() {
       setFbHistory(history)
       setFbConfig(fbStatus)
     } finally {
-      setFbExtrasLoading(false)
+      // Facebook publishing data loaded.
     }
   }, [])
-
-  const handleCheckFacebookConnection = useCallback(async () => {
-    setFbChecking(true)
-    try {
-      const status = await checkFacebookConnection()
-      setFbConfig(status)
-      if (status.page_token_valid) {
-        showToast('Facebook Page connection verified.', 'success')
-      } else {
-        showToast(
-          status.health?.last_error || status.reminder || 'Facebook connection needs attention.',
-          'error',
-        )
-      }
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Facebook connection check failed'
-      showToast(msg, 'error')
-    } finally {
-      setFbChecking(false)
-    }
-  }, [showToast])
 
   const applyGalleryCore = useCallback(
     (eventRows: Awaited<ReturnType<typeof fetchEventMedia>>, reqs: Record<string, unknown>[]) => {
@@ -845,16 +819,6 @@ export function MediaLibraryPage() {
 
       <AdminOperationBanner banner={operationBanner} onDismiss={clearOperationBanner} />
 
-      {fbExtrasLoading && !fbConfig ? (
-        <p className="text-xs text-[var(--color-text-muted)]">Loading Facebook connection health…</p>
-      ) : null}
-      {isAdmin ? (
-        <FacebookConnectionHealth
-          config={fbConfig}
-          checking={fbChecking}
-          onCheckConnection={() => void handleCheckFacebookConnection()}
-        />
-      ) : null}
       {fbConfig && fbCanPublish && !fbConfig.configured && (
         <FacebookCredentialsReminder config={fbConfig} />
       )}
@@ -1061,6 +1025,10 @@ export function MediaLibraryPage() {
           onPublishFacebook={() => openPublishModal([previewItem])}
           onWatermarkRetried={async () => {
             await load()
+          }}
+          onApprovalChanged={async () => {
+            await load()
+            setPreviewItem(null)
           }}
         />
       )}

@@ -8,6 +8,7 @@ import { documentationRequestUrl, eventCalendarUrl, memberPortfolioUrl } from '.
 import { canPublishToFacebook, type MediaAsset } from '../../lib/mediaLibrary'
 import { facebookPostUrl } from '../../lib/facebookShare'
 import { retryMediaWatermark } from '../../api/watermark'
+import { updateEventMediaApproval } from '../../api/eventMedia'
 import { MediaPreviewContent } from './MediaPreviewContent'
 
 interface Props {
@@ -23,6 +24,7 @@ interface Props {
   onToggleBestShot: () => void
   onPublishFacebook: () => void
   onWatermarkRetried?: () => void | Promise<void>
+  onApprovalChanged?: () => void | Promise<void>
 }
 
 export function MediaPreviewDrawer({
@@ -38,9 +40,14 @@ export function MediaPreviewDrawer({
   onToggleBestShot,
   onPublishFacebook,
   onWatermarkRetried,
+  onApprovalChanged,
 }: Props) {
   const [retryingWm, setRetryingWm] = useState(false)
   const [wmMessage, setWmMessage] = useState<string | null>(null)
+  const [approvalBusy, setApprovalBusy] = useState(false)
+  const [approvalError, setApprovalError] = useState<string | null>(null)
+  const [rejectReason, setRejectReason] = useState('')
+  const [showRejectForm, setShowRejectForm] = useState(false)
 
   if (!item) return null
   const m = item
@@ -51,6 +58,43 @@ export function MediaPreviewDrawer({
   const canViewOriginal = isEventDoc && !m.isVideo && Boolean(m.originalStreamUrl)
   const canRetryWatermark =
     isAdmin && isEventDoc && !m.isVideo && (m.watermarkStatus === 'failed' || m.watermarkStatus === 'pending')
+  const canReviewApproval =
+    isAdmin && isEventDoc && (m.approvalStatus === 'pending' || m.approvalStatus === 'not_applicable')
+
+  async function handleApproveMedia() {
+    setApprovalBusy(true)
+    setApprovalError(null)
+    try {
+      await updateEventMediaApproval(m.id, 'approved')
+      setShowRejectForm(false)
+      setRejectReason('')
+      await onApprovalChanged?.()
+    } catch (e) {
+      setApprovalError(e instanceof Error ? e.message : 'Could not approve media')
+    } finally {
+      setApprovalBusy(false)
+    }
+  }
+
+  async function handleRejectMedia() {
+    const reason = rejectReason.trim()
+    if (reason.length < 3) {
+      setApprovalError('Rejection reason is required (at least 3 characters).')
+      return
+    }
+    setApprovalBusy(true)
+    setApprovalError(null)
+    try {
+      await updateEventMediaApproval(m.id, 'rejected', reason)
+      setShowRejectForm(false)
+      setRejectReason('')
+      await onApprovalChanged?.()
+    } catch (e) {
+      setApprovalError(e instanceof Error ? e.message : 'Could not reject media')
+    } finally {
+      setApprovalBusy(false)
+    }
+  }
 
   async function handleRetryWatermark() {
     setRetryingWm(true)
@@ -127,15 +171,74 @@ export function MediaPreviewDrawer({
           <Section title="Media details">
             <InfoRow label="File name" value={m.fileName} />
             <InfoRow label="File type" value={m.mediaTypeLabel} />
+            <InfoRow label="Approval" value={m.approvalStatusLabel} />
             <InfoRow label="Resolution" value={m.resolutionLabel} />
             <InfoRow label="File size" value={m.estimatedFileSize} />
             {isEventDoc && !m.isVideo ? (
               <InfoRow label="Watermark" value={m.watermarkStatus ?? 'n/a'} />
             ) : null}
+            {m.approvalRejectionReason ? (
+              <InfoRow label="Rejection reason" value={m.approvalRejectionReason} />
+            ) : null}
             {wmMessage ? (
               <p className="mt-1 text-xs text-[var(--color-text-secondary)]">{wmMessage}</p>
             ) : null}
           </Section>
+
+          {canReviewApproval ? (
+            <Section title="Documentation review">
+              <p className="mb-2 text-xs leading-relaxed text-[var(--color-text-secondary)]">
+                Only approved event media counts toward documentation fulfillment. Approving the last
+                required file completes the request automatically.
+              </p>
+              {showRejectForm ? (
+                <div className="space-y-2">
+                  <textarea
+                    value={rejectReason}
+                    onChange={(e) => setRejectReason(e.target.value)}
+                    rows={3}
+                    placeholder="Rejection reason"
+                    className="w-full rounded-xl border border-[var(--color-border)] bg-white px-3 py-2 text-sm"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <ActionBtn
+                      label={approvalBusy ? 'Rejecting…' : 'Confirm reject'}
+                      onClick={() => void handleRejectMedia()}
+                      danger
+                      disabled={approvalBusy}
+                    />
+                    <ActionBtn
+                      label="Cancel"
+                      onClick={() => {
+                        setShowRejectForm(false)
+                        setApprovalError(null)
+                      }}
+                      disabled={approvalBusy}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  <ActionBtn
+                    label={approvalBusy ? 'Approving…' : 'Approve documentation'}
+                    onClick={() => void handleApproveMedia()}
+                    accent
+                    disabled={approvalBusy}
+                  />
+                  <ActionBtn
+                    label="Reject"
+                    onClick={() => {
+                      setShowRejectForm(true)
+                      setApprovalError(null)
+                    }}
+                    danger
+                    disabled={approvalBusy}
+                  />
+                </div>
+              )}
+              {approvalError ? <p className="mt-2 text-sm text-red-600">{approvalError}</p> : null}
+            </Section>
+          ) : null}
 
           <Section title="Uploader">
             <div className="mb-2 flex gap-3 text-xs">

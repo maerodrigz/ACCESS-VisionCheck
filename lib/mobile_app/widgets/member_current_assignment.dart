@@ -72,9 +72,8 @@ class MemberCurrentAssignmentHero extends StatelessWidget {
   String _statusLabel(String status) {
     switch (status.toLowerCase()) {
       case 'pending_acceptance':
-        return 'Awaiting your response';
       case 'assigned':
-        return 'New assignment';
+        return 'Pending Acceptance';
       case 'in_progress':
         return 'In progress';
       default:

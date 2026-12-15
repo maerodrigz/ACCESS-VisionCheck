@@ -27,6 +27,35 @@ Future<void> _pumpHome(WidgetTester tester, {double width = 360}) async {
   await tester.pump();
 }
 
+/// Matches the home card label style used by fixtures (e.g. Fri, Nov 20, 2026).
+String _formatHomeEventDate(DateTime day) {
+  const weekdays = <String>[
+    'Mon',
+    'Tue',
+    'Wed',
+    'Thu',
+    'Fri',
+    'Sat',
+    'Sun',
+  ];
+  const months = <String>[
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  final d = DateTime(day.year, day.month, day.day);
+  return '${weekdays[d.weekday - 1]}, ${months[d.month - 1]} ${d.day}, ${d.year}';
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -39,6 +68,7 @@ void main() {
   late int savedUploads;
   late double savedAvg;
   late String savedName;
+  late String upcomingEventDateLabel;
 
   setUp(() {
     savedChallenges = List.of(appState.challenges);
@@ -46,6 +76,10 @@ void main() {
     savedUploads = appState.profileUploads;
     savedAvg = appState.profileAverageScore;
     savedName = appState.profileName;
+
+    final upcoming = DateTime.now().add(const Duration(days: 14));
+    final upcomingDay = DateTime(upcoming.year, upcoming.month, upcoming.day);
+    upcomingEventDateLabel = _formatHomeEventDate(upcomingDay);
 
     appState.profileName = 'Shan Lee';
     appState.profileUploads = 17;
@@ -57,12 +91,22 @@ void main() {
         CalendarEvent(
           tag: 'Event',
           title: 'Campus Coverage',
-          date: 'Fri, Nov 20, 2026',
+          date: upcomingEventDateLabel,
           description: 'Coverage',
           status: 'Confirmed',
           statusColor: Colors.green,
-          startDate: DateTime(2026, 11, 20, 9),
-          endDate: DateTime(2026, 11, 20, 15),
+          startDate: DateTime(
+            upcomingDay.year,
+            upcomingDay.month,
+            upcomingDay.day,
+            9,
+          ),
+          endDate: DateTime(
+            upcomingDay.year,
+            upcomingDay.month,
+            upcomingDay.day,
+            15,
+          ),
           timeLabel: '9:00 AM – 3:00 PM',
           location: 'Library',
           requestId: 42,
@@ -78,7 +122,7 @@ void main() {
           xp: 10,
           status: 'pending_acceptance',
           venue: 'Library',
-          eventDate: 'Fri, Nov 20, 2026',
+          eventDate: upcomingEventDateLabel,
           eventTime: '9:00 AM – 3:00 PM',
           eventTimeRange: '9:00 AM – 3:00 PM',
         ),
@@ -108,10 +152,10 @@ void main() {
     expect(find.text('Here\'s your documentation overview.'), findsOneWidget);
     expect(find.text('My Next Assignment'), findsOneWidget);
     expect(find.text('Campus Coverage'), findsWidgets);
-    expect(find.text('Fri, Nov 20, 2026'), findsOneWidget);
+    expect(find.text(upcomingEventDateLabel), findsOneWidget);
     expect(find.text('9:00 AM – 3:00 PM'), findsOneWidget);
     expect(find.text('Library'), findsOneWidget);
-    expect(find.text('Pending'), findsWidgets);
+    expect(find.text('Pending Acceptance'), findsWidgets);
     expect(find.text('My Tasks'), findsWidgets);
     expect(find.text('Uploads'), findsOneWidget);
     expect(find.text('Avg. Quality'), findsOneWidget);

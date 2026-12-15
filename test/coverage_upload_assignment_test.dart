@@ -2,9 +2,11 @@ import 'dart:io';
 
 import 'package:access_mobile/mobile_app/screens/my_assignments_screen.dart';
 import 'package:access_mobile/mobile_app/sheets/coverage_upload_sheet.dart';
+import 'package:access_mobile/mobile_app/widgets/member_dashboard_theme.dart';
 import 'package:access_mobile/shared/controllers/app_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 Challenge _task({
   required String status,
@@ -29,6 +31,12 @@ Challenge _task({
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
   test('pending and declined assignments cannot upload', () {
     expect(memberCanUploadCoverage(_task(status: 'pending_acceptance', role: 'photographer')), isFalse);
     expect(memberCanUploadCoverage(_task(status: 'assigned', role: 'photographer')), isFalse);
@@ -62,6 +70,152 @@ void main() {
     expect(documentationRequestIsCompleted(task), isTrue);
     expect(memberCanUploadCoverage(task), isFalse);
     expect(coverageUploadLaunchArgsForTask(task), isNull);
+  });
+
+  test('accepted + approved request stays active with upload allowed', () {
+    final previousChallenges = List<Challenge>.from(appState.challenges);
+    final previousEvents = List<CalendarEvent>.from(appState.myCalendarEvents);
+    final previousCampusEvents = List<CalendarEvent>.from(appState.events);
+    addTearDown(() {
+      appState.challenges
+        ..clear()
+        ..addAll(previousChallenges);
+      appState.myCalendarEvents
+        ..clear()
+        ..addAll(previousEvents);
+      appState.events
+        ..clear()
+        ..addAll(previousCampusEvents);
+      appState.notifyListeners();
+    });
+
+    final task = _task(
+      status: 'accepted',
+      role: 'photographer',
+      requestId: 76,
+      requestStatus: 'approved',
+      title: 'Active Event',
+    );
+    final event = CalendarEvent(
+      id: 500,
+      tag: 'Event',
+      title: 'Active Event',
+      date: 'May 2',
+      description: '',
+      status: 'Confirmed',
+      statusColor: const Color(0xFF16A34A),
+      startDate: DateTime.now().add(const Duration(days: 10)),
+      requestId: 76,
+      requestStatus: 'approved',
+    );
+    appState.challenges
+      ..clear()
+      ..add(task);
+    appState.myCalendarEvents
+      ..clear()
+      ..add(event);
+    appState.events
+      ..clear()
+      ..add(event);
+    appState.notifyListeners();
+
+    expect(memberIsAssignedToEvent(event), isTrue);
+    expect(memberHasActiveTaskForEvent(event), isTrue);
+    expect(memberActiveAssignment()?.requestId, 76);
+    expect(memberNextAssignment()?.requestId, 76);
+    expect(memberCanUploadCoverage(task), isTrue);
+    expect(memberCanUploadCoverageForEvent(event), isTrue);
+    expect(documentationRequestIsCompleted(task), isFalse);
+  });
+
+  test('completed assignment remains visible as assigned history without upload', () {
+    final previousChallenges = List<Challenge>.from(appState.challenges);
+    final previousEvents = List<CalendarEvent>.from(appState.myCalendarEvents);
+    final previousCampusEvents = List<CalendarEvent>.from(appState.events);
+    addTearDown(() {
+      appState.challenges
+        ..clear()
+        ..addAll(previousChallenges);
+      appState.myCalendarEvents
+        ..clear()
+        ..addAll(previousEvents);
+      appState.events
+        ..clear()
+        ..addAll(previousCampusEvents);
+      appState.notifyListeners();
+    });
+
+    final task = _task(
+      status: 'accepted',
+      role: 'photographer',
+      requestId: 77,
+      requestStatus: 'completed',
+      title: 'History Event',
+    );
+    final event = CalendarEvent(
+      id: 501,
+      tag: 'Event',
+      title: 'History Event',
+      date: 'May 1',
+      description: '',
+      status: 'completed',
+      statusColor: const Color(0xFF16A34A),
+      startDate: DateTime(2026, 5, 1),
+      requestId: 77,
+      requestStatus: 'completed',
+    );
+    appState.challenges
+      ..clear()
+      ..add(task);
+    appState.myCalendarEvents
+      ..clear()
+      ..add(event);
+    appState.events
+      ..clear()
+      ..add(event);
+    appState.notifyListeners();
+
+    expect(memberIsAssignedToEvent(event), isTrue);
+    expect(memberHasActiveTaskForEvent(event), isFalse);
+    expect(memberActiveAssignment(), isNull);
+    expect(memberNextAssignment(), isNull);
+    expect(memberCanUploadCoverage(task), isFalse);
+    expect(memberCanUploadCoverageForEvent(event), isFalse);
+    expect(documentationRequestIsCompleted(task), isTrue);
+  });
+
+  test('accepted + completed request is not active or next Home assignment', () {
+    final previousChallenges = List<Challenge>.from(appState.challenges);
+    addTearDown(() {
+      appState.challenges
+        ..clear()
+        ..addAll(previousChallenges);
+      appState.notifyListeners();
+    });
+
+    final completed = _task(
+      status: ' Accepted ',
+      role: 'photographer',
+      requestId: 78,
+      requestStatus: ' Completed ',
+      title: 'Done Event',
+    );
+    final stillOpen = _task(
+      status: 'pending_acceptance',
+      role: 'photographer',
+      requestId: 79,
+      requestStatus: 'approved',
+      title: 'Open Event',
+    );
+    appState.challenges
+      ..clear()
+      ..addAll([completed, stillOpen]);
+    appState.notifyListeners();
+
+    expect(documentationRequestIsCompleted(completed), isTrue);
+    expect(memberCanUploadCoverage(completed), isFalse);
+    expect(memberActiveAssignment()?.requestId, 79);
+    expect(memberNextAssignment()?.requestId, 79);
   });
 
   test('past event date alone does not mark documentation completed', () {

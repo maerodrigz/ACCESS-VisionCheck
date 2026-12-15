@@ -457,6 +457,7 @@ export function filterByMediaFormat(
 export function canPublishToFacebook(item: MediaAsset): boolean {
   return (
     item.mediaCategory === 'event_documentation' &&
+    item.approvalStatus === 'approved' &&
     item.isBestShot &&
     (item.facebookPublishStatus === 'not_published' || item.facebookPublishStatus === 'failed')
   )

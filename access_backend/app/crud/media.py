@@ -514,9 +514,10 @@ def set_curation(
 
 
 def is_event_documentation_publishable(media: MediaFile) -> bool:
+    """Facebook publish requires admin-approved event documentation (best-shot)."""
     return (
         media.media_category == MEDIA_CATEGORY_EVENT
-        and media.approval_status != APPROVAL_REJECTED
+        and media.approval_status == APPROVAL_APPROVED
         and media.is_best_shot
         and media.facebook_publish_status in (FB_NOT_PUBLISHED, FB_FAILED)
     )

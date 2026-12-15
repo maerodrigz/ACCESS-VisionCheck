@@ -357,12 +357,21 @@ String memberDashboardCompetencyLevel() {
   return 'Not Yet Classified';
 }
 
+/// Inline of coverage `documentationRequestIsCompleted` — keep here to avoid
+/// importing [coverage_upload_sheet] (circular with this theme module).
+bool _memberDocumentationRequestCompleted(Challenge task) {
+  return (task.requestStatus ?? '').trim().toLowerCase() == 'completed';
+}
+
 Challenge? memberActiveAssignment() {
   Challenge? accepted;
   for (final task in appState.challenges) {
     if (task.completed) continue;
-    final status = task.status.toLowerCase();
-    if (status == 'cancelled' || status == 'canceled' || status == 'declined') continue;
+    if (_memberDocumentationRequestCompleted(task)) continue;
+    final status = task.status.trim().toLowerCase();
+    if (status == 'cancelled' || status == 'canceled' || status == 'declined') {
+      continue;
+    }
     if (status == 'pending_acceptance' || status == 'assigned') return task;
     if (status == 'accepted' || status == 'in_progress') {
       accepted ??= task;
@@ -399,7 +408,8 @@ Challenge? memberNextAssignment() {
 
   for (final task in appState.challenges) {
     if (task.completed) continue;
-    final status = task.status.toLowerCase();
+    if (_memberDocumentationRequestCompleted(task)) continue;
+    final status = task.status.trim().toLowerCase();
     if (status == 'cancelled' ||
         status == 'canceled' ||
         status == 'declined' ||
@@ -427,7 +437,7 @@ Challenge? memberNextAssignment() {
 ({String label, Color color, Color bg}) memberAssignmentStatusBadge(String status) {
   final s = status.toLowerCase();
   if (s == 'pending_acceptance' || s == 'assigned') {
-    return (label: 'Pending', color: kYellow, bg: kYellowDim);
+    return (label: 'Pending Acceptance', color: kYellow, bg: kYellowDim);
   }
   if (s == 'accepted') {
     return (label: 'Confirmed', color: kGreen, bg: kGreenDim);
@@ -491,7 +501,8 @@ Challenge? memberAssignmentForEvent(CalendarEvent event) {
 bool memberHasActiveTaskForEvent(CalendarEvent event) {
   final requestId = event.requestId;
   for (final task in appState.challenges) {
-    final status = task.status.toLowerCase();
+    if (_memberDocumentationRequestCompleted(task)) continue;
+    final status = task.status.trim().toLowerCase();
     if (status == 'cancelled' ||
         status == 'canceled' ||
         status == 'declined' ||
@@ -514,18 +525,15 @@ bool requestorOwnsCalendarEvent(CalendarEvent event) {
   return appState.serviceRequests.any((r) => r.requestId == requestId);
 }
 
-/// True when this calendar event matches one of the member's active assignments.
+/// True when this calendar event matches one of the member's assignments
+/// (including completed documentation history). Upload gating is separate.
 bool memberIsAssignedToEvent(CalendarEvent event) {
   final requestId = event.requestId;
   if (requestId != null) {
     for (final task in appState.challenges) {
       if (task.requestId != requestId && task.title != event.title) continue;
       final status = task.status.toLowerCase();
-      if (status == 'cancelled' ||
-          status == 'canceled' ||
-          status == 'declined' ||
-          status == 'completed' ||
-          status == 'done') {
+      if (status == 'cancelled' || status == 'canceled' || status == 'declined') {
         continue;
       }
       return true;

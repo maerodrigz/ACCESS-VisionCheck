@@ -10,6 +10,9 @@ from app.crud import audit_log as audit_crud
 from app.crud import facebook_post as fb_crud
 from app.crud import media as media_crud
 from app.models.media_constants import (
+    APPROVAL_APPROVED,
+    APPROVAL_PENDING,
+    APPROVAL_REJECTED,
     FB_FAILED,
     FB_PUBLISHED,
     FB_PUBLISHING,
@@ -18,7 +21,43 @@ from app.models.media_constants import (
 from app.models.media_file import MediaFile
 from app.models.user import User
 from app.services import facebook_service
-from app.services.facebook_service import FacebookServiceError, is_capability_error, resolve_media_source
+from app.services.facebook_service import FacebookServiceError, resolve_media_source
+
+
+def _publish_block_error(media: MediaFile, media_id: int) -> dict:
+    """Explain why event media cannot be published (approval, best-shot, etc.)."""
+    approval = (media.approval_status or "").strip().lower()
+    if approval == APPROVAL_REJECTED:
+        return {
+            "media_id": media_id,
+            "status": "failed",
+            "error": "Rejected media cannot be published.",
+        }
+    if approval == APPROVAL_PENDING:
+        return {
+            "media_id": media_id,
+            "status": "failed",
+            "error": "Pending media must be approved before publishing to Facebook.",
+        }
+    if approval != APPROVAL_APPROVED:
+        return {
+            "media_id": media_id,
+            "status": "failed",
+            "error": "Only admin-approved event media can be published to Facebook.",
+        }
+    if media.facebook_publish_status == FB_PUBLISHED:
+        return {"media_id": media_id, "status": "skipped", "error": "Already published."}
+    if not media.is_best_shot:
+        return {
+            "media_id": media_id,
+            "status": "failed",
+            "error": "Mark this media as a best pick before publishing to Facebook.",
+        }
+    return {
+        "media_id": media_id,
+        "status": "failed",
+        "error": "Media cannot be published in its current state.",
+    }
 
 
 def _caption_for_media(media: MediaFile, base_message: str | None) -> str:
@@ -60,17 +99,7 @@ def publish_single_event_media(
         }
 
     if not media_crud.is_event_documentation_publishable(media):
-        if media.approval_status == "rejected":
-            return {"media_id": media_id, "status": "failed", "error": "Rejected media cannot be published."}
-        if media.facebook_publish_status == "published":
-            return {"media_id": media_id, "status": "skipped", "error": "Already published."}
-        if not media.is_best_shot:
-            return {
-                "media_id": media_id,
-                "status": "failed",
-                "error": "Mark this media as a best pick before publishing to Facebook.",
-            }
-        return {"media_id": media_id, "status": "failed", "error": "Media cannot be published in its current state."}
+        return _publish_block_error(media, media_id)
 
     caption = _caption_for_media(media, message)
     fb_row = fb_crud.create_attempt(db, media_id=media_id, message=caption)
@@ -121,21 +150,7 @@ def _prepare_publishable_media(db: Session, media_id: int) -> tuple[MediaFile | 
             "error": "Only event documentation media can be published to Facebook.",
         }
     if not media_crud.is_event_documentation_publishable(media):
-        if media.approval_status == "rejected":
-            return None, {"media_id": media_id, "status": "failed", "error": "Rejected media cannot be published."}
-        if media.facebook_publish_status == "published":
-            return None, {"media_id": media_id, "status": "skipped", "error": "Already published."}
-        if not media.is_best_shot:
-            return None, {
-                "media_id": media_id,
-                "status": "failed",
-                "error": "Mark this media as a best pick before publishing to Facebook.",
-            }
-        return None, {
-            "media_id": media_id,
-            "status": "failed",
-            "error": "Media cannot be published in its current state.",
-        }
+        return None, _publish_block_error(media, media_id)
     return media, None
 
 
@@ -202,9 +217,8 @@ def _publish_photo_group(
     message: str | None,
     actor: User,
 ) -> list[dict]:
-    """Publish multiple photos as swipeable feed grid(s), with album/sequential fallbacks."""
+    """Publish multiple photos as one grouped Facebook feed post."""
     caption = _caption_for_media(photos[0], message)
-    album_name = _album_name_for_media(photos[0])
     sources = [_photo_source(media) for media in photos]
 
     fb_rows: list = []
@@ -257,44 +271,19 @@ def _publish_photo_group(
         )
         return results
     except FacebookServiceError as feed_exc:
-        try:
-            album_result = facebook_service.post_photos_to_page_album(
-                album_name,
-                caption,
-                photos=sources,
+        error = f"Grouped Facebook publishing failed: {feed_exc}"
+        results = []
+        for media, fb_row in zip(photos, fb_rows, strict=True):
+            fb_crud.mark_failed(db, fb_row, error)
+            media_crud.set_facebook_publish_status(
+                db, media, status=FB_FAILED, error=error
             )
-            post_id = str(album_result["post_id"])
-            results = _results_from_post_chunks(
-                [{"post_id": post_id, "count": len(photos)}],
-                "album",
-            )
-            audit_crud.create(
-                db,
-                user_id=actor.id,
-                action="facebook_event_publish",
-                description=(
-                    f"Published {len(photos)} event photos to Facebook album {post_id} "
-                    f"(feed grid unavailable: {feed_exc})"
-                ),
-            )
-            return results
-        except FacebookServiceError as album_exc:
-            if is_capability_error(feed_exc) or is_capability_error(album_exc):
-                return _publish_photo_group_sequential(
-                    db,
-                    photos=photos,
-                    message=message,
-                    actor=actor,
-                    fb_rows=fb_rows,
-                    caption=caption,
-                )
-            error = str(album_exc)
-            results = []
-            for media, fb_row in zip(photos, fb_rows, strict=True):
-                fb_crud.mark_failed(db, fb_row, error)
-                media_crud.set_facebook_publish_status(db, media, status=FB_FAILED, error=error)
-                results.append({"media_id": media.id, "status": "failed", "error": error})
-            return results
+            results.append({
+                "media_id": media.id,
+                "status": "failed",
+                "error": error,
+            })
+        return results
     except Exception as exc:  # noqa: BLE001
         error = "Unexpected error during Facebook publish."
         results = []
@@ -339,7 +328,16 @@ def bulk_publish_event_media(
         else:
             photos.append(media)
 
-    if len(photos) >= 2:
+    if len(photos) > 10:
+        results.extend(
+            {
+                "media_id": photo.id,
+                "status": "failed",
+                "error": "Select a maximum of 10 photos for one grouped Facebook post.",
+            }
+            for photo in photos
+        )
+    elif len(photos) >= 2:
         results.extend(_publish_photo_group(db, photos=photos, message=message, actor=actor))
     elif len(photos) == 1:
         results.append(

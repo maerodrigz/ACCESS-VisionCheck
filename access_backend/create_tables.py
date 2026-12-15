@@ -456,30 +456,25 @@ def upgrade_media_files_classification_schema() -> None:
                 "WHERE request_id IS NOT NULL AND media_category = 'member_evaluation'"
             )
         )
-        conn.execute(
-            text(
-                "UPDATE media_files SET approval_status = 'approved' "
-                "WHERE media_category = 'event_documentation' AND approval_status = 'not_applicable'"
-            )
-        )
+        # Do not silently rewrite legacy event rows with approval_status=not_applicable.
+        # Fulfillment counts approved only; admins can approve N/A explicitly in Media Gallery.
         conn.execute(
             text(
                 "UPDATE media_files SET approval_status = 'not_applicable' "
-                "WHERE media_category = 'member_evaluation'"
+                "WHERE media_category = 'member_evaluation' "
+                "AND approval_status IS DISTINCT FROM 'not_applicable'"
             )
         )
 
 
 def upgrade_event_media_skip_approval_workflow() -> None:
-    """Event uploads are visible immediately — no admin approval queue."""
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                "UPDATE media_files SET approval_status = 'not_applicable', approval_rejection_reason = NULL "
-                "WHERE media_category = 'event_documentation' "
-                "AND approval_status IN ('pending', 'approved')"
-            )
-        )
+    """Retired no-op.
+
+    Event documentation now requires admin approval (pending → approved/rejected).
+    Previously this migration forced event rows to not_applicable; that must not run
+    again or it would wipe pending/approved review state on every create_tables pass.
+    """
+    return
 
 
 def upgrade_feedback_admin_review_schema() -> None:

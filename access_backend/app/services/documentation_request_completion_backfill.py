@@ -1,8 +1,8 @@
 """One-time backfill / calendar repair for documentation request completion.
 
 Does not approve legacy ``not_applicable`` media. Dry-run reports candidates without
-mutating the database. Apply uses ``maybe_auto_complete_documentation_request`` so
-notifications fire only on a real ``approved`` → ``completed`` transition.
+mutating the database. Apply is refused: request completion now requires Admin
+confirmation and cannot be auto-completed by this maintenance command.
 
 Calendar repair is separate: completed requests whose calendar row is missing or
 not ``completed`` are synced without notifying.
@@ -16,14 +16,15 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.documentation_request import DocumentationRequest
-from app.services.documentation_request_auto_complete import (
-    maybe_auto_complete_documentation_request,
-)
 from app.services.documentation_request_fulfillment import evaluate_fulfillment
 
 
 class ProductionMutationRefused(RuntimeError):
     """Raised when an apply path is attempted under APP_ENV=production."""
+
+
+class CompletionBackfillApplyDisabled(RuntimeError):
+    """Raised when backfill apply would auto-complete requests without Admin confirmation."""
 
 
 def assert_non_production_apply(*, dry_run: bool, action: str) -> None:
@@ -335,11 +336,10 @@ def format_calendar_repair_report(report: CalendarRepairReport) -> str:
 
 
 def run_completion_backfill(db: Session, *, dry_run: bool = True) -> BackfillReport:
-    """Plan or apply backfill for fulfilled approved requests.
+    """Plan backfill for fulfilled approved requests.
 
-    ``dry_run=True`` (default) never mutates. Apply is idempotent: re-running
-    completes nothing already completed and does not re-notify.
-    Refused when ``APP_ENV=production`` and ``dry_run=False``.
+    ``dry_run=True`` (default) never mutates. Apply is refused because request
+    completion now requires Admin confirmation.
     """
     assert_non_production_apply(dry_run=dry_run, action="documentation completion backfill")
     candidates = plan_completion_backfill(db)
@@ -358,23 +358,10 @@ def run_completion_backfill(db: Session, *, dry_run: bool = True) -> BackfillRep
             candidates=tuple(candidates),
         )
 
-    completed = 0
-    notified = 0
-    for cand in eligible:
-        transitioned = maybe_auto_complete_documentation_request(db, cand.request_id)
-        if transitioned:
-            completed += 1
-            notified += 1
-
-    return BackfillReport(
-        dry_run=False,
-        scanned=len(candidates),
-        eligible=len(eligible),
-        completed=completed,
-        skipped=len(skipped),
-        calendar_repaired=0,
-        notified=notified,
-        candidates=tuple(candidates),
+    raise CompletionBackfillApplyDisabled(
+        "Automatic documentation completion is disabled. "
+        "An administrator must mark each eligible request Complete after the "
+        "event schedule has ended and every required submitted file is approved."
     )
 
 

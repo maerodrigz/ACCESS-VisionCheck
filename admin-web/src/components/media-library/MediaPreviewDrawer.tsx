@@ -188,8 +188,8 @@ export function MediaPreviewDrawer({
           {canReviewApproval ? (
             <Section title="Documentation review">
               <p className="mb-2 text-xs leading-relaxed text-[var(--color-text-secondary)]">
-                Only approved event media counts toward documentation fulfillment. Approving the last
-                required file completes the request automatically.
+                Only approved event media counts toward documentation fulfillment. After the event
+                schedule ends, an administrator can mark the request complete.
               </p>
               {showRejectForm ? (
                 <div className="space-y-2">

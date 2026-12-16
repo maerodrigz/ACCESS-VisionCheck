@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   canMarkRequestCompleted,
   fulfillmentHint,
+  parseCompletionPayload,
   parseFulfillmentPayload,
   parseRequiredCoverage,
 } from './documentationFulfillment'
@@ -65,39 +66,59 @@ describe('canMarkRequestCompleted', () => {
     message: 'Missing required video submission.',
   }
 
-  it('blocks auto-complete readiness when a required type is missing', () => {
+  it('blocks completion when a required type is missing', () => {
     expect(
       canMarkRequestCompleted({
         displayStatus: 'approved',
         rawStatus: 'Approved',
         fulfillment: missingVideo,
         fulfillmentState: 'ready',
+        completion: {
+          eligible: false,
+          alreadyCompleted: false,
+          scheduleEnded: true,
+          mediaReady: false,
+          message: 'Missing required video submission.',
+        },
       }),
     ).toBe(false)
     expect(fulfillmentHint(missingVideo)).toBe('Missing required video submission.')
   })
 
-  it('reports auto-complete readiness when fulfillment is complete', () => {
+  it('reports Admin completion readiness only when backend eligibility is true', () => {
     expect(
       canMarkRequestCompleted({
         displayStatus: 'approved',
         rawStatus: 'Approved',
         fulfillment: { ...fulfilled },
         fulfillmentState: 'ready',
+        completion: {
+          eligible: true,
+          alreadyCompleted: false,
+          scheduleEnded: true,
+          mediaReady: true,
+          message: null,
+        },
       }),
     ).toBe(true)
   })
 
-  it('does not use event date (upcoming still ready when fulfilled)', () => {
-    // Event date is intentionally not an argument; fulfillment alone controls the gate.
+  it('blocks upcoming events even when fulfillment is complete', () => {
     expect(
       canMarkRequestCompleted({
         displayStatus: 'approved',
         rawStatus: 'approved',
         fulfillment: { ...fulfilled },
         fulfillmentState: 'ready',
+        completion: {
+          eligible: false,
+          alreadyCompleted: false,
+          scheduleEnded: false,
+          mediaReady: true,
+          message: 'The event scheduled date and end time have not passed yet.',
+        },
       }),
-    ).toBe(true)
+    ).toBe(false)
   })
 
   it('is not ready while loading or on error', () => {
@@ -107,6 +128,13 @@ describe('canMarkRequestCompleted', () => {
         rawStatus: 'Approved',
         fulfillment: { ...fulfilled },
         fulfillmentState: 'loading',
+        completion: {
+          eligible: true,
+          alreadyCompleted: false,
+          scheduleEnded: true,
+          mediaReady: true,
+          message: null,
+        },
       }),
     ).toBe(false)
     expect(
@@ -134,6 +162,13 @@ describe('canMarkRequestCompleted', () => {
         rawStatus: 'Pending',
         fulfillment: { ...fulfilled },
         fulfillmentState: 'ready',
+        completion: {
+          eligible: true,
+          alreadyCompleted: false,
+          scheduleEnded: true,
+          mediaReady: true,
+          message: null,
+        },
       }),
     ).toBe(false)
     expect(
@@ -142,8 +177,35 @@ describe('canMarkRequestCompleted', () => {
         rawStatus: 'Completed',
         fulfillment: { ...fulfilled },
         fulfillmentState: 'ready',
+        completion: {
+          eligible: false,
+          alreadyCompleted: true,
+          scheduleEnded: true,
+          mediaReady: true,
+          message: 'This request is already completed.',
+        },
       }),
     ).toBe(false)
+  })
+})
+
+describe('parseCompletionPayload', () => {
+  it('maps snake_case API payload', () => {
+    expect(
+      parseCompletionPayload({
+        eligible: true,
+        already_completed: false,
+        schedule_ended: true,
+        media_ready: true,
+        message: null,
+      }),
+    ).toEqual({
+      eligible: true,
+      alreadyCompleted: false,
+      scheduleEnded: true,
+      mediaReady: true,
+      message: null,
+    })
   })
 })
 

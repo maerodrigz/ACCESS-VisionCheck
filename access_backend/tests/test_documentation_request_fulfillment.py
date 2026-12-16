@@ -307,7 +307,7 @@ def test_patch_completed_manual_disallowed_even_when_fulfilled(db: Session) -> N
     resp = client.patch(f"/api/service-requests/{req.id}", json={"status": "Completed"})
     assert resp.status_code == 400
     detail = str(resp.json().get("detail", "")).lower()
-    assert "manual completion" in detail
+    assert "end time" in detail or "schedule" in detail
     db.refresh(req)
     assert req.status == "approved"
 
@@ -326,8 +326,6 @@ def test_patch_completed_photo_video_missing_video(db: Session) -> None:
 
     resp = client.patch(f"/api/service-requests/{req.id}", json={"status": "Completed"})
     assert resp.status_code == 400
-    detail = str(resp.json().get("detail", "")).lower()
-    assert "manual completion" in detail
     db.refresh(req)
     assert req.status == "approved"
 
@@ -338,7 +336,6 @@ def test_patch_completed_no_media(db: Session) -> None:
     req = _request(db, org, requirements="Coverage needed: Photo")
     resp = client.patch(f"/api/service-requests/{req.id}", json={"status": "Completed"})
     assert resp.status_code == 400
-    assert "manual completion" in str(resp.json().get("detail", "")).lower()
     db.refresh(req)
     assert req.status == "approved"
 
@@ -411,7 +408,6 @@ def test_patch_completed_media_without_assignment_still_disallowed(db: Session) 
 
     resp = client.patch(f"/api/service-requests/{req.id}", json={"status": "Completed"})
     assert resp.status_code == 400
-    assert "manual completion" in str(resp.json().get("detail", "")).lower()
     db.refresh(req)
     assert req.status == "approved"
 
@@ -493,16 +489,16 @@ def test_auto_complete_on_media_approval_idempotent(db: Session) -> None:
         assert req.status == "approved"
 
         media_crud.set_approval(db, media, status=APPROVAL_APPROVED)
-        assert maybe_auto_complete_documentation_request(db, req.id) is True
+        assert maybe_auto_complete_documentation_request(db, req.id) is False
         db.refresh(req)
-        assert req.status == "completed"
-        notify.assert_called_once()
+        assert req.status == "approved"
+        notify.assert_not_called()
 
         from app.crud import event_calendar as event_cal_crud
 
         cal = event_cal_crud.get_event_for_request(db, req.id)
-        assert cal is not None
-        assert (cal.status or "").lower() == "completed"
+        if cal is not None:
+            assert (cal.status or "").lower() != "completed"
 
         assert maybe_auto_complete_documentation_request(db, req.id) is False
-        assert notify.call_count == 1
+        assert notify.call_count == 0

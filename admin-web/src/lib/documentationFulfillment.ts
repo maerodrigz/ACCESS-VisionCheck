@@ -99,16 +99,39 @@ export function fulfillmentHint(fulfillment: DocumentationFulfillment | null): s
   return 'Required documentation submissions are incomplete.'
 }
 
-/** True when an approved request's media fulfillment is ready for auto-completion. */
+export interface DocumentationCompletion {
+  eligible: boolean
+  alreadyCompleted: boolean
+  scheduleEnded: boolean
+  mediaReady: boolean
+  message: string | null
+}
+
+export function parseCompletionPayload(raw: unknown): DocumentationCompletion | null {
+  if (raw == null || typeof raw !== 'object') return null
+  const row = raw as Record<string, unknown>
+  const messageRaw = row.message
+  return {
+    eligible: Boolean(row.eligible),
+    alreadyCompleted: Boolean(row.already_completed ?? row.alreadyCompleted),
+    scheduleEnded: Boolean(row.schedule_ended ?? row.scheduleEnded),
+    mediaReady: Boolean(row.media_ready ?? row.mediaReady),
+    message: messageRaw == null || messageRaw === '' ? null : String(messageRaw),
+  }
+}
+
+/** True when an approved request can be marked complete by Admin. */
 export function canMarkRequestCompleted(input: {
   displayStatus: string
   rawStatus: string
   fulfillment: DocumentationFulfillment | null
   fulfillmentState: FulfillmentLoadState
+  completion?: DocumentationCompletion | null
 }): boolean {
   if (input.displayStatus !== 'approved') return false
   if (input.rawStatus.trim().toLowerCase() === 'completed') return false
   if (input.fulfillmentState !== 'ready') return false
   if (!input.fulfillment) return false
-  return input.fulfillment.complete === true
+  if (input.completion) return input.completion.eligible === true
+  return false
 }

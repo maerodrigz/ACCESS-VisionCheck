@@ -136,14 +136,6 @@ def update_event_media_approval(
         status=status,
         rejection_reason=body.rejection_reason,
     )
-    if status == APPROVAL_APPROVED:
-        from app.services.documentation_request_auto_complete import (
-            maybe_auto_complete_documentation_request,
-        )
-
-        maybe_auto_complete_documentation_request(db, updated.request_id)
-        # Refresh media after possible request/calendar side effects.
-        updated = media_crud.get(db, media_id) or updated
     return _event_media_json(updated)
 
 

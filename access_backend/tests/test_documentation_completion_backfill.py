@@ -156,6 +156,10 @@ def test_dry_run_skips_pending_media(db: Session) -> None:
 
 
 def test_apply_completes_calendar_and_notifies_once(db: Session) -> None:
+    from app.services.documentation_request_completion_backfill import (
+        CompletionBackfillApplyDisabled,
+    )
+
     org = _user(db, "bf-apply@example.com")
     req = _request(db, org)
     _media(db, request_id=req.id, uploader_id=org.id, approval_status=APPROVAL_APPROVED)
@@ -163,21 +167,15 @@ def test_apply_completes_calendar_and_notifies_once(db: Session) -> None:
     with patch(
         "app.services.notification_events.notify_documentation_request_status"
     ) as notify:
-        report = run_completion_backfill(db, dry_run=False)
-        assert report.completed == 1
-        assert report.notified == 1
-        notify.assert_called_once()
+        with pytest.raises(CompletionBackfillApplyDisabled):
+            run_completion_backfill(db, dry_run=False)
+        notify.assert_not_called()
 
         db.refresh(req)
-        assert req.status == "completed"
+        assert req.status == "approved"
         cal = event_cal_crud.get_event_for_request(db, req.id)
-        assert cal is not None
-        assert (cal.status or "").lower() == "completed"
-
-        report2 = run_completion_backfill(db, dry_run=False)
-        assert report2.eligible == 0
-        assert report2.completed == 0
-        assert notify.call_count == 1
+        if cal is not None:
+            assert (cal.status or "").lower() != "completed"
 
 
 def test_apply_does_not_auto_approve_not_applicable(db: Session) -> None:
@@ -190,8 +188,12 @@ def test_apply_does_not_auto_approve_not_applicable(db: Session) -> None:
         approval_status=APPROVAL_NOT_APPLICABLE,
     )
 
-    report = run_completion_backfill(db, dry_run=False)
-    assert report.completed == 0
+    from app.services.documentation_request_completion_backfill import (
+        CompletionBackfillApplyDisabled,
+    )
+
+    with pytest.raises(CompletionBackfillApplyDisabled):
+        run_completion_backfill(db, dry_run=False)
     db.refresh(req)
     db.refresh(media)
     assert req.status == "approved"

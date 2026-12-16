@@ -250,9 +250,10 @@ def cmd_check(_: argparse.Namespace) -> None:
 
 
 def cmd_backfill_documentation_completion(args: argparse.Namespace) -> None:
-    """Dry-run or apply auto-complete for approved requests already fulfilled by approved media."""
+    """Dry-run report for approved requests already fulfilled by approved media."""
     from app.database import SessionLocal
     from app.services.documentation_request_completion_backfill import (
+        CompletionBackfillApplyDisabled,
         ProductionMutationRefused,
         format_backfill_report,
         run_completion_backfill,
@@ -265,10 +266,10 @@ def cmd_backfill_documentation_completion(args: argparse.Namespace) -> None:
         print(format_backfill_report(report))
         if dry_run:
             print(
-                "Dry-run only. Re-run with --apply on a non-production database to complete "
-                "eligible requests (idempotent; notifies only on real transitions)."
+                "Dry-run only. Apply is disabled because request completion now "
+                "requires Admin confirmation."
             )
-    except ProductionMutationRefused as exc:
+    except (ProductionMutationRefused, CompletionBackfillApplyDisabled) as exc:
         print(f"ERROR: {exc}")
         raise SystemExit(1) from exc
     finally:
@@ -380,14 +381,14 @@ def main() -> None:
     bf = sub.add_parser(
         "backfill_documentation_completion",
         help=(
-            "Dry-run (default) or apply auto-complete for approved documentation "
-            "requests already fulfilled by admin-approved media"
+            "Dry-run report for approved documentation requests already fulfilled "
+            "by admin-approved media. Apply cannot auto-complete requests."
         ),
     )
     bf.add_argument(
         "--apply",
         action="store_true",
-        help="Apply transitions (default is dry-run). Refused when APP_ENV=production.",
+        help="Apply is disabled. Dry-run reporting remains available.",
     )
     bf.set_defaults(func=cmd_backfill_documentation_completion)
 

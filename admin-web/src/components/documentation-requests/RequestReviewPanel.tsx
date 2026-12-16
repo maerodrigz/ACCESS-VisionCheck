@@ -15,8 +15,11 @@ import { useToast } from '../../context/ToastContext'
 import type { DocumentationRequestItem } from '../../lib/documentationRequests'
 import { formatRequestTimeRange, requestRefLabel } from '../../lib/documentationRequests'
 import {
+  canMarkRequestCompleted,
   fulfillmentHint,
+  parseCompletionPayload,
   parseFulfillmentPayload,
+  type DocumentationCompletion,
   type DocumentationFulfillment,
   type FulfillmentLoadState,
 } from '../../lib/documentationFulfillment'
@@ -61,10 +64,12 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
   const [showResubmitConfirm, setShowResubmitConfirm] = useState(false)
   const [showArchiveConfirm, setShowArchiveConfirm] = useState(false)
   const [showRestoreConfirm, setShowRestoreConfirm] = useState(false)
+  const [showCompleteConfirm, setShowCompleteConfirm] = useState(false)
   const [actionsOpen, setActionsOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const actionsRef = useRef<HTMLDivElement>(null)
   const [fulfillment, setFulfillment] = useState<DocumentationFulfillment | null>(null)
+  const [completion, setCompletion] = useState<DocumentationCompletion | null>(null)
   const [fulfillmentState, setFulfillmentState] = useState<FulfillmentLoadState>('idle')
   const [fulfillmentTick, setFulfillmentTick] = useState(0)
   const [timeLabel, setTimeLabel] = useState(() =>
@@ -100,6 +105,7 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
     let cancelled = false
     setFulfillmentState('loading')
     setFulfillment(null)
+    setCompletion(null)
     void fetchServiceRequest(initialItem.id)
       .then((row) => {
         if (cancelled) return
@@ -112,12 +118,14 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
         }
         const parsed = parseFulfillmentPayload(row.fulfillment)
         setFulfillment(parsed)
+        setCompletion(parseCompletionPayload(row.completion))
         setFulfillmentState(parsed ? 'ready' : 'error')
       })
       .catch(() => {
         if (cancelled) return
-        /* keep times from the list payload; do not enable Mark completed */
+        /* keep times from the list payload; do not enable Mark as Complete */
         setFulfillment(null)
+        setCompletion(null)
         setFulfillmentState('error')
       })
     return () => {
@@ -196,6 +204,26 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
     }
   }
 
+  async function markComplete() {
+    setSubmitting(true)
+    setError(null)
+    try {
+      await setRequestStatus(item.id, 'Completed')
+      setShowCompleteConfirm(false)
+      setItem((prev) => ({
+        ...prev,
+        rawStatus: 'Completed',
+        displayStatus: 'completed',
+      }))
+      showToast('Request marked complete', 'success')
+      await onUpdated()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not mark request complete')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   async function resubmit() {
     setSubmitting(true)
     setError(null)
@@ -216,6 +244,14 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
   const eventDateReached = isEventDateReached(item.eventDate)
   const docsFulfilled = fulfillmentState === 'ready' && fulfillment?.complete === true
   const incompleteFulfillmentHint = fulfillmentHint(fulfillment)
+  const canComplete = canMarkRequestCompleted({
+    displayStatus: item.displayStatus,
+    rawStatus: item.rawStatus,
+    fulfillment,
+    fulfillmentState,
+    completion,
+  })
+  const completionBlockHint = completion?.message ?? incompleteFulfillmentHint
   const showTeamPanel =
     item.displayStatus === 'approved' ||
     item.displayStatus === 'completed' ||
@@ -235,7 +271,11 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
   const canRestoreRequest = item.displayStatus === 'archived'
   const showRequestActions = canArchiveRequest || canRestoreRequest
   const hasFooterActions =
-    canApprove || canReject || showReject || item.displayStatus === 'rejected'
+    canApprove ||
+    canReject ||
+    showReject ||
+    item.displayStatus === 'rejected' ||
+    showCompletionHint
 
   return (
     <>
@@ -348,6 +388,17 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
                   Confirm reject
                 </button>
               )}
+              {showCompletionHint && (
+                <button
+                  type="button"
+                  disabled={submitting || !canComplete}
+                  title={canComplete ? 'Mark this request complete' : completionBlockHint ?? undefined}
+                  onClick={() => setShowCompleteConfirm(true)}
+                  className="rounded-xl bg-[var(--color-accent-blue)] px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
+                >
+                  Mark as Complete
+                </button>
+              )}
               {item.displayStatus === 'rejected' && (
                 <button
                   type="button"
@@ -445,15 +496,22 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
 
         {showCompletionHint && fulfillmentState === 'ready' && !docsFulfilled ? (
           <div className="rounded-xl border border-[var(--color-border)] px-3 py-2.5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
-            {incompleteFulfillmentHint ??
-              'Required event documentation must be uploaded and approved in Media Gallery. The request completes automatically when all requirements are approved.'}
+            {completionBlockHint ??
+              'Required event documentation must be uploaded and approved in Media Gallery before this request can be marked complete.'}
           </div>
         ) : null}
 
-        {showCompletionHint && docsFulfilled ? (
+        {showCompletionHint && docsFulfilled && !canComplete ? (
           <div className="rounded-xl border border-[var(--color-border)] px-3 py-2.5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
-            Required documentation is approved. This request will complete automatically (refresh if
-            status has not updated yet). Event date does not block completion.
+            {completionBlockHint ??
+              'Required documentation is approved. Mark as Complete becomes available after the event scheduled date and end time have passed.'}
+          </div>
+        ) : null}
+
+        {showCompletionHint && canComplete ? (
+          <div className="rounded-xl border border-[var(--color-border)] px-3 py-2.5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
+            Required documentation is approved and the event schedule has ended. Confirm Mark as
+            Complete to close this request.
           </div>
         ) : null}
 
@@ -483,6 +541,17 @@ export function RequestReviewPanel({ item: initialItem, onClose, onUpdated }: Pr
         loading={submitting}
         onConfirm={approve}
         onCancel={() => setShowApproveConfirm(false)}
+      />
+
+      <AdminConfirmDialog
+        open={showCompleteConfirm}
+        title="Mark documentation request complete?"
+        message={`"${item.eventTitle}" will move to Completed. The calendar event will be marked completed and the requestor will be notified once.`}
+        confirmLabel="Mark as Complete"
+        tone="success"
+        loading={submitting}
+        onConfirm={markComplete}
+        onCancel={() => setShowCompleteConfirm(false)}
       />
 
       <AdminConfirmDialog

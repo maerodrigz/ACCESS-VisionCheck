@@ -39,6 +39,14 @@ class DocumentationFulfillmentOut(BaseModel):
     message: str | None = None
 
 
+class DocumentationCompletionOut(BaseModel):
+    eligible: bool = False
+    already_completed: bool = False
+    schedule_ended: bool = False
+    media_ready: bool = False
+    message: str | None = None
+
+
 class ServiceRequestOut(BaseModel):
     id: int
     requestor_id: int
@@ -59,6 +67,7 @@ class ServiceRequestOut(BaseModel):
     created_at: datetime | None = None
     updated_at: datetime | None = None
     fulfillment: DocumentationFulfillmentOut | None = None
+    completion: DocumentationCompletionOut | None = None
 
     model_config = {"from_attributes": True}
 
@@ -97,11 +106,19 @@ def _fulfillment_out(db: Session, row: DocumentationRequest) -> DocumentationFul
     return DocumentationFulfillmentOut(**summary.as_dict())
 
 
+def _completion_out(db: Session, row: DocumentationRequest) -> DocumentationCompletionOut:
+    from app.services.documentation_request_completion import evaluate_completion_eligibility
+
+    summary = evaluate_completion_eligibility(db, row)
+    return DocumentationCompletionOut(**summary.as_dict())
+
+
 def _to_out(row: DocumentationRequest, db: Session | None = None) -> ServiceRequestOut:
     requestor_name = None
     if row.requestor is not None:
         requestor_name = row.requestor.fullname or row.requestor.email
     fulfillment = _fulfillment_out(db, row) if db is not None else None
+    completion = _completion_out(db, row) if db is not None else None
     return ServiceRequestOut(
         id=row.id,
         requestor_id=row.requestor_id,
@@ -122,6 +139,7 @@ def _to_out(row: DocumentationRequest, db: Session | None = None) -> ServiceRequ
         created_at=row.created_at,
         updated_at=row.updated_at,
         fulfillment=fulfillment,
+        completion=completion,
     )
 
 
@@ -287,16 +305,17 @@ def update_service_request_status(
                 detail="Rejection reason is required (at least 8 characters)",
             )
     if status == "completed":
-        # Completion is automatic when approved event media fulfills requirements.
-        # Do not allow PATCH to bypass or force completed (including when already fulfilled).
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "Manual completion is no longer allowed. "
-                "Documentation requests complete automatically when all required "
-                "event media are admin-approved."
-            ),
+        from app.services.documentation_request_completion import (
+            complete_documentation_request,
         )
+
+        try:
+            row, transitioned = complete_documentation_request(db, request_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if transitioned:
+            return {"message": "Request completed"}
+        return {"message": "Request already completed"}
     req_crud.update_status(db, row, body.status, body.rejection_reason)
     row = req_crud.get(db, request_id)
     assert row is not None

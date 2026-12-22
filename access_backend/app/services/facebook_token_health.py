@@ -24,6 +24,28 @@ _LONG_SECRET_RE = re.compile(r"(?i)(access_token|token|secret)=([^&\s]+)")
 _BEARER_RE = re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]+")
 
 
+def require_facebook_publish_ready() -> None:
+    """Fail closed before Graph photo uploads when Page ID or Page token is unusable."""
+    from app.services.facebook_service import FacebookServiceError
+
+    page_id, token = facebook_credentials()
+    if not page_id:
+        raise FacebookServiceError(
+            "invalid_page_id",
+            "FACEBOOK_PAGE_ID is not set.",
+        )
+    if not token:
+        raise FacebookServiceError(
+            "missing_token",
+            "FACEBOOK_PAGE_ACCESS_TOKEN is not set.",
+        )
+    check = inspect_page_token()
+    if check.get("ok"):
+        return
+    reason = sanitize_facebook_error(str(check.get("reason") or "Facebook Page access token is invalid."))
+    raise FacebookServiceError("invalid_token", reason or "Facebook Page access token is invalid.")
+
+
 def sanitize_facebook_error(message: str | None) -> str | None:
     if not message:
         return None

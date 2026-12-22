@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -21,7 +22,14 @@ from app.models.media_constants import (
 from app.models.media_file import MediaFile
 from app.models.user import User
 from app.services import facebook_service
+from app.services.event_photo_watermark import display_media_file_url
 from app.services.facebook_service import FacebookServiceError, resolve_media_source
+from app.services.facebook_token_health import sanitize_facebook_error
+
+logger = logging.getLogger(__name__)
+
+# Unexpected exceptions may carry tokens, signed URLs, SQL or server paths; keep them in server logs only.
+UNEXPECTED_PUBLISH_ERROR = "Unexpected error during Facebook publish."
 
 
 def _publish_block_error(media: MediaFile, media_id: int) -> dict:
@@ -75,8 +83,12 @@ def _album_name_for_media(media: MediaFile) -> str:
     return title[:255] or "ACCESS Event"
 
 
+def _safe_error(message: str | None) -> str:
+    return sanitize_facebook_error(message) or "Facebook publish failed."
+
+
 def _photo_source(media: MediaFile) -> tuple[str | None, Path | None]:
-    public_url, local_path = resolve_media_source(media.file_url, media.file_type)
+    public_url, local_path = resolve_media_source(display_media_file_url(media), media.file_type)
     return public_url, local_path
 
 
@@ -108,7 +120,7 @@ def publish_single_event_media(
     try:
         fb_id = facebook_service.post_media_to_facebook(
             caption,
-            file_url=media.file_url,
+            file_url=display_media_file_url(media),
             file_type=media.file_type,
         )
         fb_crud.mark_success(db, fb_row, fb_id)
@@ -130,13 +142,23 @@ def publish_single_event_media(
             else None,
         }
     except FacebookServiceError as exc:
-        fb_crud.mark_failed(db, fb_row, str(exc))
-        media_crud.set_facebook_publish_status(db, media, status=FB_FAILED, error=str(exc))
-        return {"media_id": media_id, "status": "failed", "error": str(exc)}
+        error = _safe_error(str(exc))
+        fb_crud.mark_failed(db, fb_row, error)
+        media_crud.set_facebook_publish_status(db, media, status=FB_FAILED, error=error)
+        return {"media_id": media_id, "status": "failed", "error": error}
     except Exception as exc:  # noqa: BLE001
-        fb_crud.mark_failed(db, fb_row, str(exc))
-        media_crud.set_facebook_publish_status(db, media, status=FB_FAILED, error=str(exc))
-        return {"media_id": media_id, "status": "failed", "error": "Unexpected error during Facebook publish."}
+        db.rollback()
+        logger.error(
+            "Facebook publish failed unexpectedly (media_id=%s, error_type=%s)",
+            media_id,
+            type(exc).__name__,
+            exc_info=True,
+        )
+        fb_crud.mark_failed(db, fb_row, UNEXPECTED_PUBLISH_ERROR)
+        media_crud.set_facebook_publish_status(
+            db, media, status=FB_FAILED, error=UNEXPECTED_PUBLISH_ERROR
+        )
+        return {"media_id": media_id, "status": "failed", "error": UNEXPECTED_PUBLISH_ERROR}
 
 
 def _prepare_publishable_media(db: Session, media_id: int) -> tuple[MediaFile | None, dict | None]:
@@ -152,62 +174,6 @@ def _prepare_publishable_media(db: Session, media_id: int) -> tuple[MediaFile | 
     if not media_crud.is_event_documentation_publishable(media):
         return None, _publish_block_error(media, media_id)
     return media, None
-
-
-def _publish_photo_group_sequential(
-    db: Session,
-    *,
-    photos: list[MediaFile],
-    message: str | None,
-    actor: User,
-    fb_rows: list,
-    caption: str,
-) -> list[dict]:
-    """Fallback: one Facebook post per photo when grouped album publish is unavailable."""
-    results: list[dict] = []
-    for media, fb_row in zip(photos, fb_rows, strict=True):
-        try:
-            fb_id = facebook_service.post_media_to_facebook(
-                caption,
-                file_url=media.file_url,
-                file_type=media.file_type,
-            )
-            fb_crud.mark_success(db, fb_row, fb_id)
-            media_crud.set_facebook_publish_status(
-                db, media, status=FB_PUBLISHED, facebook_post_id=fb_id
-            )
-            results.append(
-                {
-                    "media_id": media.id,
-                    "status": "published",
-                    "facebook_post_id": fb_id,
-                    "facebook_published_at": media.facebook_published_at.isoformat()
-                    if media.facebook_published_at
-                    else None,
-                    "publish_mode": "sequential_fallback",
-                }
-            )
-        except FacebookServiceError as exc:
-            error = str(exc)
-            fb_crud.mark_failed(db, fb_row, error)
-            media_crud.set_facebook_publish_status(db, media, status=FB_FAILED, error=error)
-            results.append({"media_id": media.id, "status": "failed", "error": error})
-        except Exception as exc:  # noqa: BLE001
-            error = "Unexpected error during Facebook publish."
-            fb_crud.mark_failed(db, fb_row, f"{error} ({exc})")
-            media_crud.set_facebook_publish_status(db, media, status=FB_FAILED, error=error)
-            results.append({"media_id": media.id, "status": "failed", "error": error})
-
-    audit_crud.create(
-        db,
-        user_id=actor.id,
-        action="facebook_event_publish",
-        description=(
-            f"Published {sum(1 for r in results if r.get('status') == 'published')} "
-            f"event photos to Facebook individually (grouped album API unavailable)"
-        ),
-    )
-    return results
 
 
 def _publish_photo_group(
@@ -271,7 +237,7 @@ def _publish_photo_group(
         )
         return results
     except FacebookServiceError as feed_exc:
-        error = f"Grouped Facebook publishing failed: {feed_exc}"
+        error = _safe_error(f"Grouped Facebook publishing failed: {feed_exc}")
         results = []
         for media, fb_row in zip(photos, fb_rows, strict=True):
             fb_crud.mark_failed(db, fb_row, error)
@@ -285,12 +251,22 @@ def _publish_photo_group(
             })
         return results
     except Exception as exc:  # noqa: BLE001
-        error = "Unexpected error during Facebook publish."
+        db.rollback()
+        logger.error(
+            "Grouped Facebook publish failed unexpectedly (media_ids=%s, error_type=%s)",
+            [media.id for media in photos],
+            type(exc).__name__,
+            exc_info=True,
+        )
         results = []
         for media, fb_row in zip(photos, fb_rows, strict=True):
-            fb_crud.mark_failed(db, fb_row, f"{error} ({exc})")
-            media_crud.set_facebook_publish_status(db, media, status=FB_FAILED, error=error)
-            results.append({"media_id": media.id, "status": "failed", "error": error})
+            fb_crud.mark_failed(db, fb_row, UNEXPECTED_PUBLISH_ERROR)
+            media_crud.set_facebook_publish_status(
+                db, media, status=FB_FAILED, error=UNEXPECTED_PUBLISH_ERROR
+            )
+            results.append(
+                {"media_id": media.id, "status": "failed", "error": UNEXPECTED_PUBLISH_ERROR}
+            )
         return results
 
 
@@ -301,6 +277,31 @@ def bulk_publish_event_media(
     message: str | None,
     actor: User,
 ) -> dict:
+    loaded: list[MediaFile] = []
+    for mid in media_ids:
+        media = media_crud.get(db, mid)
+        if media is not None:
+            loaded.append(media)
+    selected_photos = [m for m in loaded if m.file_type != "video"]
+    if len(selected_photos) > 10:
+        error = "Select a maximum of 10 photos for one grouped Facebook post."
+        results = [
+            {"media_id": mid, "status": "failed", "error": error}
+            for mid in media_ids
+        ]
+        return {
+            "results": results,
+            "succeeded": 0,
+            "failed": len(results),
+            "skipped": 0,
+            "total": len(media_ids),
+            "grouped": False,
+            "group_size": 0,
+            "fallback_sequential": False,
+            "feed_grid": False,
+            "feed_post_count": 0,
+        }
+
     if len(media_ids) == 1:
         outcome = publish_single_event_media(db, media_id=media_ids[0], message=message, actor=actor)
         st = outcome.get("status")
@@ -328,26 +329,30 @@ def bulk_publish_event_media(
         else:
             photos.append(media)
 
-    if len(photos) > 10:
-        results.extend(
-            {
-                "media_id": photo.id,
-                "status": "failed",
-                "error": "Select a maximum of 10 photos for one grouped Facebook post.",
-            }
-            for photo in photos
-        )
-    elif len(photos) >= 2:
-        results.extend(_publish_photo_group(db, photos=photos, message=message, actor=actor))
+    grouped_failed = False
+    if len(photos) >= 2:
+        group_results = _publish_photo_group(db, photos=photos, message=message, actor=actor)
+        results.extend(group_results)
+        grouped_failed = any(r.get("status") == "failed" for r in group_results)
     elif len(photos) == 1:
         results.append(
             publish_single_event_media(db, media_id=photos[0].id, message=message, actor=actor)
         )
 
-    for video in videos:
-        results.append(
-            publish_single_event_media(db, media_id=video.id, message=message, actor=actor)
-        )
+    if grouped_failed:
+        for video in videos:
+            results.append(
+                {
+                    "media_id": video.id,
+                    "status": "failed",
+                    "error": "Grouped Facebook publishing failed, so the entire batch was marked failed.",
+                }
+            )
+    else:
+        for video in videos:
+            results.append(
+                publish_single_event_media(db, media_id=video.id, message=message, actor=actor)
+            )
 
     succeeded = sum(1 for r in results if r.get("status") == "published")
     failed = sum(1 for r in results if r.get("status") == "failed")

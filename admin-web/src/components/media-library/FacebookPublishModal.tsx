@@ -36,7 +36,7 @@ export function FacebookPublishModal({ items, open, publishing, useGraphApi, onC
                 ? 'Please wait while we post to your Facebook Page…'
                 : useGraphApi
                   ? publishable.length > 1
-                    ? 'Graph API · one swipeable grid on the Page feed (10 photos max per post)'
+                    ? 'Graph API · one grouped feed post (10 photos max). More than 10 photos fails the whole batch.'
                     : 'Graph API · posts directly to your Page'
                   : 'Browser share · opens Facebook for one item (no Page token)'}
             </p>
@@ -97,8 +97,8 @@ export function FacebookPublishModal({ items, open, publishing, useGraphApi, onC
                 />
                 <span className="mt-1 block text-[10px] font-normal text-[var(--color-text-secondary)]">
                   Leave blank to use the event title only. UUID filenames are not added. Bulk
-                  publish creates one swipeable photo grid on your Page feed (like the native
-                  Facebook app). More than 10 photos become multiple grid posts.
+                  publish creates one grouped photo post on your Page feed. More than 10 photos
+                  fails the entire batch. Three eligible photos are allowed.
                 </span>
               </label>
             </>

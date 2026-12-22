@@ -233,7 +233,7 @@ export function BestPicksSection({
                   : items.length === 0
                     ? 'Add best picks with the star icon'
                     : !facebookGraphReady && publishReadyCount > 1
-                      ? 'Add Page token for bulk publish, or star and publish one item'
+                      ? 'Bulk publish needs a valid Facebook Page token. Check the connection, or publish one item.'
                       : undefined
               }
               onClick={onPublishAll}
@@ -409,7 +409,7 @@ export function MediaBulkToolbar({
                   : publishableCount === 0
                     ? 'Mark selected as best picks first'
                     : !facebookGraphReady && publishableCount > 1
-                      ? 'Add Page token for bulk, or select one item for browser share'
+                      ? 'Bulk publish needs a valid Facebook Page token. Check the connection, or publish one item.'
                       : undefined
               }
               onClick={onPublish}

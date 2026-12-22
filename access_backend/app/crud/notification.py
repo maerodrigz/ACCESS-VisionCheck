@@ -92,6 +92,7 @@ def _admin_inbox_visibility_clause():
         Notification.title == "New media uploaded",
         Notification.title.like("% uploaded event documentation"),
     )
+    coverage_upload_titles = Notification.title.like("% uploaded event coverage")
     return and_(
         or_(Notification.action_type.is_(None), Notification.action_type.notin_(member_only_actions)),
         or_(
@@ -100,6 +101,11 @@ def _admin_inbox_visibility_clause():
                 Notification.category == "media_evaluation",
                 media_upload_titles,
                 Notification.action_type.in_(("review_media", "view_result")),
+            ),
+            and_(
+                Notification.category == "media_evaluation",
+                coverage_upload_titles,
+                Notification.action_type == "view_gallery",
             ),
             and_(
                 Notification.category == "task_assignment",
@@ -276,6 +282,38 @@ def find_media_integrity_alert(
         .order_by(Notification.created_at.desc())
         .limit(1)
     )
+
+
+def find_unread_event_coverage_alert(
+    db: Session,
+    user_id: int,
+    *,
+    request_id: int,
+    title: str,
+) -> Notification | None:
+    """Unread coverage-upload alert for this admin, event, and member title."""
+    return db.scalar(
+        select(Notification)
+        .where(
+            Notification.user_id == user_id,
+            Notification.is_read.is_(False),
+            Notification.dismissed_at.is_(None),
+            Notification.category == "media_evaluation",
+            Notification.action_type == "view_gallery",
+            Notification.action_ref_id == request_id,
+            Notification.title == title,
+        )
+        .order_by(Notification.created_at.desc())
+        .limit(1)
+    )
+
+
+def update_message(db: Session, notification: Notification, message: str) -> Notification:
+    """Refresh stored copy without creating a new row or sending another push."""
+    notification.message = message
+    db.commit()
+    db.refresh(notification)
+    return notification
 
 
 def create_media_integrity_alert_once(

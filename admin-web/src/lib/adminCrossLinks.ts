@@ -22,13 +22,20 @@ export function memberUploadUrl(opts?: {
   mediaId?: number
   q?: string
   format?: 'photos' | 'videos'
+  requestId?: number
 }): string {
   const params = new URLSearchParams()
+  if (opts?.requestId) params.set('request', String(opts.requestId))
   if (opts?.mediaId) params.set('media', String(opts.mediaId))
   if (opts?.q?.trim()) params.set('q', opts.q.trim())
   if (opts?.format) params.set('format', opts.format)
   const qs = params.toString()
   return qs ? `/media?${qs}` : '/media'
+}
+
+/** Admin Media Gallery filtered to one documentation request / event. */
+export function eventCoverageGalleryUrl(requestId: number): string {
+  return memberUploadUrl({ requestId })
 }
 
 /** Evaluation Review page removed — deep links open Event Media instead. */

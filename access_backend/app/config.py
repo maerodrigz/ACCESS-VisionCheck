@@ -1,8 +1,10 @@
 """Application settings loaded from environment variables."""
 
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 import os
 
+from sqlalchemy.engine import URL
 from dotenv import load_dotenv
 from pydantic import AliasChoices, Field, computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -382,15 +384,52 @@ class Settings(BaseSettings):
             self.supabase_service_role_key = text
         return self
 
+    def _normalized_db_host(self, host: str | None) -> str:
+        return (host or "").strip().lower().strip("[]")
+
+    def database_sslmode(self) -> str:
+        """Require SSL in production and for remote hosts. Local Windows Postgres often has SSL off."""
+        if self.is_production:
+            return "require"
+        host = self._normalized_db_host(self.db_host)
+        if self.database_url_override:
+            parsed = urlparse(self.database_url_override)
+            host = self._normalized_db_host(parsed.hostname)
+        if host in {"localhost", "127.0.0.1", "::1"}:
+            return "disable"
+        return "require"
+
+    def _apply_database_sslmode(self, url: str) -> str:
+        parsed = urlparse(url)
+        query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+        desired = self.database_sslmode()
+        current = (query.get("sslmode") or "").strip().lower()
+        host = self._normalized_db_host(parsed.hostname)
+        local_dev = (not self.is_production) and host in {"localhost", "127.0.0.1", "::1"}
+        if self.is_production:
+            query["sslmode"] = "require"
+        elif local_dev and current in {"", "require", "prefer", "allow"}:
+            # Local development Postgres on this project does not speak SSL.
+            query["sslmode"] = "disable"
+        elif not current:
+            query["sslmode"] = desired
+        return urlunparse(parsed._replace(query=urlencode(query)))
+
     @computed_field
     @property
     def database_url(self) -> str:
         if self.database_url_override:
-            return self.database_url_override
-        return (
-            f"postgresql+psycopg://{self.db_username}:{self.db_password}"
-            f"@{self.db_host}:{self.db_port}/{self.db_name}"
-        )
+            return self._apply_database_sslmode(self.database_url_override)
+
+        return URL.create(
+            drivername="postgresql+psycopg",
+            username=self.db_username,
+            password=self.db_password,
+            host=self.db_host,
+            port=self.db_port,
+            database=self.db_name,
+            query={"sslmode": self.database_sslmode()},
+        ).render_as_string(hide_password=False)
 
     @property
     def cors_origin_list(self) -> list[str]:

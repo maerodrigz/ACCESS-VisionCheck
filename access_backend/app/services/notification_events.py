@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -11,6 +12,7 @@ from app.crud import member_notification_preference as member_pref_crud
 from app.crud import notification as notification_crud
 from app.crud import system_settings as settings_crud
 from app.models.enums import RoleName, UserStatus
+from app.models.media_constants import MEDIA_CATEGORY_EVENT
 from app.models.role import Role
 from app.models.user import User
 
@@ -511,6 +513,132 @@ def notify_event_member_assigned(
         action_type="view_task",
         action_ref_id=event_id,
     )
+
+
+COVERAGE_UPLOAD_CATEGORY = "media_evaluation"
+COVERAGE_UPLOAD_ACTION = "view_gallery"
+
+
+def _coverage_actor_name(uploader: User | None) -> str:
+    if uploader is None:
+        return "A member"
+    return (getattr(uploader, "fullname", None) or getattr(uploader, "name", None) or "").strip() or "A member"
+
+
+def _coverage_kind_from_file_type(file_type: str | None) -> str:
+    return "video" if (file_type or "").strip().lower() == "video" else "photo"
+
+
+def _coverage_kinds_from_message(message: str) -> set[str]:
+    text = (message or "").lower()
+    if "photos and videos" in text:
+        return {"photo", "video"}
+    kinds: set[str] = set()
+    if "photos uploaded" in text or text.startswith("photos "):
+        kinds.add("photo")
+    if "videos uploaded" in text or text.startswith("videos "):
+        kinds.add("video")
+    return kinds
+
+
+def _coverage_kind_label(kinds: set[str]) -> str:
+    has_photo = "photo" in kinds
+    has_video = "video" in kinds
+    if has_photo and has_video:
+        return "Photos and videos"
+    if has_video:
+        return "Videos"
+    return "Photos"
+
+
+def _coverage_upload_when(when: datetime | None) -> str:
+    dt = when or datetime.now(timezone.utc)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    tz_name = "Asia/Manila"
+    try:
+        from app.config import settings
+
+        tz_name = (settings.evaluation_daily_timezone or "Asia/Manila").strip() or "Asia/Manila"
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz = ZoneInfo("Asia/Manila")
+    local = dt.astimezone(tz)
+    stamp = local.strftime("%d %b %Y, %I:%M %p").lstrip("0").replace(" 0", " ")
+    return f"{stamp} PHT"
+
+
+def coverage_upload_message(event_title: str, kinds: set[str], when: datetime | None) -> str:
+    title = (event_title or "").strip() or "this event"
+    return (
+        f'New event coverage upload for "{title}". '
+        f"{_coverage_kind_label(kinds)} uploaded on {_coverage_upload_when(when)}."
+    )
+
+
+def notify_admins_event_coverage_upload(
+    db: Session,
+    *,
+    media,
+    request_id: int | None,
+    uploader: User | None,
+) -> int:
+    """Admin alert after a Member event-coverage file is saved. Coalesces a batch onto one unread row."""
+    if media is None or getattr(media, "id", None) is None or request_id is None:
+        return 0
+    if (getattr(media, "media_category", None) or "") != MEDIA_CATEGORY_EVENT:
+        return 0
+    role_name = ""
+    if uploader is not None and getattr(uploader, "role", None) is not None:
+        role_name = uploader.role.role_name or ""
+    if role_name != RoleName.MEMBER:
+        return 0
+
+    from app.models.documentation_request import DocumentationRequest
+
+    req = db.get(DocumentationRequest, int(request_id))
+    if req is None:
+        return 0
+
+    event_title = (req.title or "").strip() or "Event"
+    actor = _coverage_actor_name(uploader)
+    title = f"{actor} uploaded event coverage"
+    kind = _coverage_kind_from_file_type(getattr(media, "file_type", None))
+    uploaded_at = getattr(media, "uploaded_at", None)
+    message = coverage_upload_message(event_title, {kind}, uploaded_at)
+
+    sent = 0
+    for admin_id in _admin_user_ids(db):
+        if not member_pref_crud.allows_category(db, admin_id, COVERAGE_UPLOAD_CATEGORY):
+            continue
+        existing = notification_crud.find_unread_event_coverage_alert(
+            db,
+            admin_id,
+            request_id=int(request_id),
+            title=title,
+        )
+        if existing is not None:
+            kinds = _coverage_kinds_from_message(existing.message)
+            kinds.add(kind)
+            notification_crud.update_message(
+                db,
+                existing,
+                coverage_upload_message(event_title, kinds, uploaded_at),
+            )
+            sent += 1
+            continue
+        notification_crud.create(
+            db,
+            admin_id,
+            title,
+            message,
+            category=COVERAGE_UPLOAD_CATEGORY,
+            priority="normal",
+            action_type=COVERAGE_UPLOAD_ACTION,
+            action_ref_id=int(request_id),
+        )
+        sent += 1
+    return sent
 
 
 def notify_media_uploaded(db: Session, media_id: int, file_name: str, uploader: str) -> None:

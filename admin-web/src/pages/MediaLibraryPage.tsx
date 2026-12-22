@@ -19,6 +19,7 @@ import { ApiError } from '../api/client'
 import {
   bulkPublishEventMediaToFacebook,
   fetchEventMedia,
+  checkFacebookConnection,
   fetchFacebookConfigStatus,
   fetchFacebookPublishHistory,
   updateEventMediaCuration,
@@ -34,6 +35,7 @@ import { AdminConfirmDialog } from '../components/AdminConfirmDialog'
 import { MoveAlbumModal } from '../components/media-library/MoveAlbumModal'
 import { AdminOperationBanner, type OperationBannerState } from '../components/AdminOperationBanner'
 import { AdminSelect } from '../components/AdminSelect'
+import { FacebookConnectionHealth, sanitizeFacebookHealthError } from '../components/media-library/FacebookConnectionHealth'
 import { FacebookPublishModal } from '../components/media-library/FacebookPublishModal'
 import {
   BestPicksSection,
@@ -48,6 +50,7 @@ import { useToast } from '../context/ToastContext'
 import {
   albumKey,
   buildAlbums,
+  galleryAlbumForRequest,
   canPublishToFacebook,
   facebookShareUrl,
   computeMediaStats,
@@ -61,6 +64,11 @@ import {
   type MediaAsset,
 } from '../lib/mediaLibrary'
 import { publishOneToFacebookBrowser, openFacebookPage } from '../lib/facebookShare'
+import {
+  facebookGraphPublishReady,
+  facebookPublishBlockReason,
+  summarizeFacebookPublishResult,
+} from '../lib/facebookPublish'
 import type { FacebookPublishStatus } from '../api/eventMedia'
 
 type FbChip = FacebookPublishStatus | 'all'
@@ -84,6 +92,9 @@ export function MediaLibraryPage() {
   const [requests, setRequests] = useState<Record<string, unknown>[]>([])
   const [fbHistory, setFbHistory] = useState<FacebookHistoryEntry[]>([])
   const [fbConfig, setFbConfig] = useState<FacebookConfigStatus | null>(null)
+  const [fbChecking, setFbChecking] = useState(false)
+  const [fbLiveVerified, setFbLiveVerified] = useState(false)
+  const [fbCheckError, setFbCheckError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -93,6 +104,7 @@ export function MediaLibraryPage() {
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null)
   const [uploadRequestId, setUploadRequestId] = useState<number | null>(null)
   const [selectedAlbumName, setSelectedAlbumName] = useState<string | null>(null)
+  const [requestGalleryNotice, setRequestGalleryNotice] = useState<string | null>(null)
   const [previewItem, setPreviewItem] = useState<MediaAsset | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
   const { showToast } = useToast()
@@ -123,6 +135,35 @@ export function MediaLibraryPage() {
       // Facebook publishing data loaded.
     }
   }, [])
+
+  async function handleCheckFacebookConnection() {
+    if (!isAdmin) return
+    setFbChecking(true)
+    setFbCheckError(null)
+    try {
+      const status = await checkFacebookConnection()
+      setFbConfig(status)
+      setFbLiveVerified(true)
+      if (status.page_token_valid !== true) {
+        setFbCheckError(
+          sanitizeFacebookHealthError(
+            status.health?.last_error || status.token_check?.reason || status.reminder,
+          ) || 'Facebook Page connection check failed.',
+        )
+      }
+    } catch (err) {
+      setFbLiveVerified(true)
+      const message =
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Facebook connection check failed.'
+      setFbCheckError(sanitizeFacebookHealthError(message) || 'Facebook connection check failed.')
+    } finally {
+      setFbChecking(false)
+    }
+  }
 
   const applyGalleryCore = useCallback(
     (eventRows: Awaited<ReturnType<typeof fetchEventMedia>>, reqs: Record<string, unknown>[]) => {
@@ -188,6 +229,36 @@ export function MediaLibraryPage() {
     const q = searchParams.get('q')
     if (q) setSearch(q)
   }, [searchParams])
+
+  const requestDeepLinkId = Number(searchParams.get('request') || 0)
+
+  const clearRequestQuery = useCallback(() => {
+    if (!searchParams.get('request')) return
+    const next = new URLSearchParams(searchParams)
+    next.delete('request')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, setSearchParams])
+
+  useEffect(() => {
+    if (!requestDeepLinkId) {
+      setRequestGalleryNotice(null)
+      return
+    }
+    if (loading) return
+    const album = galleryAlbumForRequest(albums, requestDeepLinkId)
+    if (!album) {
+      setSelectedAlbumId(null)
+      setSelectedAlbumName(null)
+      setRequestGalleryNotice(
+        'This event coverage is not available in the Media Gallery.',
+      )
+      return
+    }
+    setRequestGalleryNotice(null)
+    setSelectedAlbumId(album.id)
+    setSelectedAlbumName(album.name)
+    setGalleryKind(album.photoCount === 0 && album.videoCount > 0 ? 'videos' : 'photos')
+  }, [albums, loading, requestDeepLinkId])
 
   useEffect(() => {
     const mediaId = Number(searchParams.get('media') || 0)
@@ -284,7 +355,7 @@ export function MediaLibraryPage() {
 
   const selectedItems = useMemo(() => all.filter((a) => selectedIds.has(a.id)), [all, selectedIds])
   const publishableSelected = useMemo(() => selectedItems.filter(canPublishToFacebook), [selectedItems])
-  const fbGraphReady = fbConfig?.configured ?? false
+  const fbGraphReady = facebookGraphPublishReady(fbConfig)
   const fbCanPublish =
     isAdmin && (fbConfig?.browser_share_available ?? fbConfig?.publishing_enabled ?? true)
 
@@ -325,6 +396,13 @@ export function MediaLibraryPage() {
     const targets = publishTargets.filter(canPublishToFacebook)
     if (targets.length === 0) return
 
+    const blockReason = facebookPublishBlockReason(targets, fbConfig)
+    if (blockReason) {
+      setOperationBanner({ status: 'error', message: blockReason })
+      showMsg(blockReason, 'error')
+      return
+    }
+
     setPublishing(true)
     setOperationBanner({
       status: 'loading',
@@ -340,24 +418,7 @@ export function MediaLibraryPage() {
         setPublishModalOpen(false)
         setPublishTargets([])
         clearSelection()
-        const parts = [`${result.succeeded} published`]
-        if (result.failed > 0) parts.push(`${result.failed} failed`)
-        if (result.skipped > 0) parts.push(`${result.skipped} skipped`)
-        const firstError = result.results?.find((r) => r.status === 'failed' && r.error)?.error
-        const groupedNote =
-          result.feed_grid && result.group_size
-            ? result.feed_post_count && result.feed_post_count > 1
-              ? ` as ${result.feed_post_count} Facebook grid posts (${result.group_size} photos, max 10 per post)`
-              : ` as one Facebook grid post (${result.group_size} photos)`
-            : result.grouped && result.group_size
-              ? ` in your Page album (${result.group_size} photos, may show separately on feed)`
-              : result.fallback_sequential
-                ? ' (grouped publish unavailable; published as separate posts)'
-                : ''
-        const summary = firstError
-          ? `Facebook publish: ${parts.join(', ')}. ${firstError}`
-          : `Facebook publish complete: ${parts.join(', ')}${groupedNote}.`
-        const hadFailure = result.failed > 0 || Boolean(firstError)
+        const { summary, hadFailure } = summarizeFacebookPublishResult(result)
         setOperationBanner({
           status: hadFailure ? 'error' : 'success',
           message: summary,
@@ -368,7 +429,9 @@ export function MediaLibraryPage() {
 
       if (targets.length > 1) {
         const msg =
-          'Bulk auto-post needs FACEBOOK_PAGE_ACCESS_TOKEN in access_backend/.env. Publish one best pick at a time with browser share, or add the token and restart the backend.'
+          fbConfig?.health?.last_error ||
+          fbConfig?.reminder ||
+          'Bulk auto-post needs a Facebook Page access token. Publish one best pick at a time with browser share, or add the Page token and check the connection.'
         setOperationBanner({ status: 'error', message: msg })
         showMsg(msg, 'error')
         return
@@ -664,6 +727,7 @@ export function MediaLibraryPage() {
     if (selectedAlbumId === albumId) {
       setSelectedAlbumId(null)
       setSelectedAlbumName(null)
+      clearRequestQuery()
     }
   }
 
@@ -819,11 +883,22 @@ export function MediaLibraryPage() {
 
       <AdminOperationBanner banner={operationBanner} onDismiss={clearOperationBanner} />
 
+      {isAdmin && fbCanPublish && (
+        <FacebookConnectionHealth
+          config={fbConfig}
+          checking={fbChecking}
+          liveVerified={fbLiveVerified}
+          checkError={fbCheckError}
+          onCheckConnection={() => void handleCheckFacebookConnection()}
+        />
+      )}
+
       {fbConfig && fbCanPublish && !fbConfig.configured && (
         <FacebookCredentialsReminder config={fbConfig} />
       )}
 
       {error ? <AdminErrorBanner>{error}</AdminErrorBanner> : null}
+      {requestGalleryNotice ? <AdminErrorBanner>{requestGalleryNotice}</AdminErrorBanner> : null}
 
       <div className="flex flex-col gap-2 rounded-[var(--card-radius)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3 md:p-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
@@ -863,10 +938,12 @@ export function MediaLibraryPage() {
               selectedAlbumId={selectedAlbumId}
               isAdmin={isAdmin}
               onAlbumTap={(a) => {
+                clearRequestQuery()
                 setSelectedAlbumId(a.id)
                 setSelectedAlbumName(a.name)
               }}
               onClearAlbum={() => {
+                clearRequestQuery()
                 setSelectedAlbumId(null)
                 setSelectedAlbumName(null)
               }}
@@ -893,6 +970,7 @@ export function MediaLibraryPage() {
               <button
                 type="button"
                 onClick={() => {
+                  clearRequestQuery()
                   setSelectedAlbumId(null)
                   setSelectedAlbumName(null)
                 }}
@@ -915,11 +993,13 @@ export function MediaLibraryPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    clearRequestQuery()
                     setSelectedAlbumId(null)
                     setSelectedAlbumName(null)
                     setSearch('')
                     setGalleryKind('photos')
                     setFbFilter('all')
+                    setRequestGalleryNotice(null)
                   }}
                   className="text-xs font-semibold text-[var(--color-accent-blue)] hover:underline"
                 >

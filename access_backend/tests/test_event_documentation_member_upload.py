@@ -172,6 +172,7 @@ def _upload(
         patch(
             "app.services.notification_events.notify_requestor_event_gallery_upload",
         ),
+        patch("app.services.fcm_push.send_to_user_async", lambda *a, **k: None),
     ):
         return client.post(
             "/api/media/upload",

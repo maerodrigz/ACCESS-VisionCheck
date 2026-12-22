@@ -18,6 +18,7 @@ export type NotificationDisplayContext = {
 const ACTOR_FIRST_TITLE =
   /^.+ (declined|accepted|completed) an assignment$/i
 const ACTOR_UPLOAD_TITLE = /^.+ uploaded event documentation$/i
+const ACTOR_COVERAGE_TITLE = /^.+ uploaded event coverage$/i
 const ACTOR_SUBMIT_TITLE = /^.+ submitted a documentation request$/i
 const ACTOR_RESUBMIT_TITLE = /^.+ resubmitted a documentation request$/i
 const INTEGRITY_ACTOR_FIRST = /^.+: Media Integrity Alert$/i
@@ -27,6 +28,7 @@ function alreadyActorFirst(title: string): boolean {
   return (
     ACTOR_FIRST_TITLE.test(t) ||
     ACTOR_UPLOAD_TITLE.test(t) ||
+    ACTOR_COVERAGE_TITLE.test(t) ||
     ACTOR_SUBMIT_TITLE.test(t) ||
     ACTOR_RESUBMIT_TITLE.test(t) ||
     INTEGRITY_ACTOR_FIRST.test(t)

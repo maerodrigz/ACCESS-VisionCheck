@@ -16,7 +16,8 @@ from app.models.media_constants import (
 )
 from app.models.user import User
 from app.services.facebook_publish_guard import ensure_facebook_publishing_enabled
-from app.services.facebook_token_health import build_status_payload
+from app.services.facebook_service import FacebookServiceError
+from app.services.facebook_token_health import build_status_payload, require_facebook_publish_ready, sanitize_facebook_error
 from app.services.event_facebook_publish import bulk_publish_event_media
 from app.services.supabase_storage import (
     normalize_supabase_storage_url,
@@ -172,9 +173,17 @@ def publish_event_media_to_facebook(
 ):
     """
     Bulk publish approved event documentation media via Facebook Graph API.
-    Continues on individual failures; does not cancel the batch.
+    Grouped photo posts fail the whole photo batch. More than 10 photos fails the entire selection.
     """
     ensure_facebook_publishing_enabled(db)
+    try:
+        require_facebook_publish_ready()
+    except FacebookServiceError as exc:
+        status = 503 if exc.code in ("missing_token", "invalid_page_id") else 400
+        raise HTTPException(
+            status_code=status,
+            detail=sanitize_facebook_error(str(exc)) or "Facebook publishing is not ready.",
+        ) from exc
     return bulk_publish_event_media(
         db,
         media_ids=body.media_ids,
@@ -216,7 +225,7 @@ def facebook_publish_history(
                 "message": row.message,
                 "facebook_post_id": row.facebook_post_id,
                 "status": row.status,
-                "error_message": row.error_message,
+                "error_message": sanitize_facebook_error(row.error_message),
                 "created_at": row.created_at.isoformat() if row.created_at else None,
                 "facebook_published_at": media.facebook_published_at.isoformat()
                 if media.facebook_published_at

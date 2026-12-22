@@ -1,3 +1,4 @@
+import { eventCoverageGalleryUrl } from './adminCrossLinks'
 import { formatAdminNotificationCopy } from './notificationDisplay'
 
 export type NotificationCategory =
@@ -73,6 +74,8 @@ export function routeForNotification(
       return ref ? `/documentation-requests?request=${ref}` : '/documentation-requests'
     case 'review_media':
       return ref ? `/media-integrity?media=${ref}` : '/media-integrity'
+    case 'view_gallery':
+      return ref ? eventCoverageGalleryUrl(ref) : '/media'
     case 'view_task':
       if (ref) return `/documentation-requests?assignment=${ref}`
       return '/documentation-requests'

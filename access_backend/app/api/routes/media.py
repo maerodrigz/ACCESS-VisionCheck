@@ -647,6 +647,24 @@ async def upload_media(
             logging.getLogger(__name__).exception(
                 "Requestor gallery notify failed for request %s", request_id
             )
+        if (
+            row is not None
+            and current_user.role is not None
+            and current_user.role.role_name == RoleName.MEMBER
+        ):
+            try:
+                notify_events.notify_admins_event_coverage_upload(
+                    db,
+                    media=row,
+                    request_id=request_id,
+                    uploader=current_user,
+                )
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "Admin coverage upload notify failed for request %s media_id=%s",
+                    request_id,
+                    getattr(row, "id", None),
+                )
         # Event photos: queue watermark derivative (never blocks successful upload).
         if not is_video:
             from app.services.event_photo_watermark import (

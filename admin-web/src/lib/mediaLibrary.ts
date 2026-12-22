@@ -72,6 +72,30 @@ export function albumKey(name: string, requestId: number | null): string {
   return requestId != null ? `req_${requestId}` : `evt_${name.toLowerCase()}`
 }
 
+/** Album for a notification deep link. Null when the event has no gallery media. */
+export function galleryAlbumForRequest(
+  albums: MediaAlbum[],
+  requestId: number,
+): MediaAlbum | null {
+  if (!Number.isFinite(requestId) || requestId <= 0) return null
+  return albums.find((album) => album.requestId === requestId) ?? null
+}
+
+/** Uploaded event coverage shown after opening an album from a notification. */
+export function galleryCoverageForRequest(
+  items: MediaAsset[],
+  albums: MediaAlbum[],
+  requestId: number,
+): MediaAsset[] {
+  const album = galleryAlbumForRequest(albums, requestId)
+  if (!album) return []
+  return eventGalleryItems(items, {
+    search: '',
+    albumId: album.id,
+    facebookPublishStatus: 'all',
+  })
+}
+
 export function formatMediaDate(d: Date): string {
   return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`
 }

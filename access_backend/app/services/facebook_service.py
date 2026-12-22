@@ -102,9 +102,12 @@ def _request_json(method: str, url: str, data: dict | None = None, files: dict |
                     "(me/accounts → access_token for your Page), not your personal user token."
                 )
             graph_code = int(code) if isinstance(code, int) else None
+            from app.services.facebook_token_health import sanitize_facebook_error
+
+            safe_msg = sanitize_facebook_error(f"Facebook API error ({code}): {msg}") or "Facebook API error."
             raise FacebookServiceError(
                 "graph_api_error",
-                f"Facebook API error ({code}): {msg}",
+                safe_msg,
                 graph_code=graph_code,
             ) from exc
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -130,7 +133,13 @@ def inspect_page_token() -> dict:
         try:
             payload = json.loads(exc.read().decode())
             err = payload.get("error", {})
-            return {"ok": False, "reason": err.get("message", f"HTTP {exc.code}")}
+            from app.services.facebook_token_health import sanitize_facebook_error
+
+            return {
+                "ok": False,
+                "reason": sanitize_facebook_error(err.get("message", f"HTTP {exc.code}"))
+                or f"HTTP {exc.code}",
+            }
         except (json.JSONDecodeError, UnicodeDecodeError):
             return {"ok": False, "reason": f"HTTP {exc.code}"}
     except urllib.error.URLError as exc:
@@ -224,6 +233,27 @@ def resolve_image_source(file_url: str, file_type: str) -> tuple[str | None, Pat
     return public, None
 
 
+def _graph_photo_bytes(
+    image_url: str | None,
+    local_path: Path | None,
+) -> tuple[bytes, str, str] | None:
+    """Read photo bytes so Graph can upload the file instead of fetching a private URL."""
+    if local_path and local_path.is_file():
+        content = local_path.read_bytes()
+        ctype = mimetypes.guess_type(str(local_path))[0] or "application/octet-stream"
+        return content, local_path.name, ctype
+    if not image_url:
+        return None
+    from app.services.media_file_bytes import read_media_file_bytes
+
+    content = read_media_file_bytes(image_url, timeout=120.0)
+    if not content:
+        return None
+    name = Path((image_url.split("?", 1)[0] or "photo.jpg")).name or "photo.jpg"
+    ctype = mimetypes.guess_type(name)[0] or "image/jpeg"
+    return content, name, ctype
+
+
 def post_to_facebook(message: str, image_url: str | None = None, *, local_path: Path | None = None) -> str:
     """
     Publish to the configured Facebook Page.
@@ -235,26 +265,20 @@ def post_to_facebook(message: str, image_url: str | None = None, *, local_path: 
 
     if image_url or local_path:
         endpoint = f"{GRAPH_BASE}/{page_id}/photos"
-        if local_path and local_path.is_file():
-            content = local_path.read_bytes()
-            ctype = mimetypes.guess_type(str(local_path))[0] or "application/octet-stream"
+        photo_bytes = _graph_photo_bytes(image_url, local_path)
+        if photo_bytes is not None:
+            content, filename, ctype = photo_bytes
             data = {"message": text, "access_token": token}
             result = _request_json(
                 "POST",
                 endpoint,
                 data=data,
-                files={"source": (local_path.name, content, ctype)},
+                files={"source": (filename, content, ctype)},
             )
         else:
-            if not image_url:
-                raise FacebookServiceError(
-                    "image_unreachable",
-                    "Image URL is missing or the file is not on disk.",
-                )
-            result = _request_json(
-                "POST",
-                endpoint,
-                data={"url": image_url, "message": text, "access_token": token},
+            raise FacebookServiceError(
+                "image_unreachable",
+                "The photo could not be read for Facebook upload.",
             )
     else:
         endpoint = f"{GRAPH_BASE}/{page_id}/feed"
@@ -380,23 +404,19 @@ def _upload_page_photo(
     if message:
         data["message"] = message[:5000]
 
-    if local_path and local_path.is_file():
-        content = local_path.read_bytes()
-        ctype = mimetypes.guess_type(str(local_path))[0] or "application/octet-stream"
-        result = _request_json(
-            "POST",
-            endpoint,
-            data=data,
-            files={"source": (local_path.name, content, ctype)},
+    photo_bytes = _graph_photo_bytes(image_url, local_path)
+    if photo_bytes is None:
+        raise FacebookServiceError(
+            "image_unreachable",
+            "The photo could not be read for Facebook upload.",
         )
-    else:
-        if not image_url:
-            raise FacebookServiceError(
-                "image_unreachable",
-                "Image URL is missing or the file is not on disk.",
-            )
-        data["url"] = image_url
-        result = _request_json("POST", endpoint, data=data)
+    content, filename, ctype = photo_bytes
+    result = _request_json(
+        "POST",
+        endpoint,
+        data=data,
+        files={"source": (filename, content, ctype)},
+    )
 
     photo_id = result.get("id")
     if not photo_id:
@@ -510,19 +530,23 @@ def post_multi_photo_feed_post(message: str, *, photos: list[tuple[str | None, P
     if len(photos) > MAX_FEED_PHOTOS_PER_POST:
         raise FacebookServiceError(
             "invalid_request",
-            f"Feed grid posts support at most {MAX_FEED_PHOTOS_PER_POST} images per post.",
+            f"Select a maximum of {MAX_FEED_PHOTOS_PER_POST} photos for one grouped Facebook post.",
         )
 
     text = (message or "").strip() or "Shared from ACCESS VisionCheck"
     media_fbids: list[str] = []
     for image_url, local_path in photos:
-        media_fbids.append(
-            _upload_page_photo(
-                image_url=image_url,
-                local_path=local_path,
-                published=False,
-            )
+        photo_id = _upload_page_photo(
+            image_url=image_url,
+            local_path=local_path,
+            published=False,
         )
+        if not str(photo_id or "").strip():
+            raise FacebookServiceError(
+                "graph_api_error",
+                "Facebook did not return a photo id for a grouped attachment.",
+            )
+        media_fbids.append(str(photo_id))
 
     page_id = _page_id()
     token = _access_token()
@@ -534,6 +558,11 @@ def post_multi_photo_feed_post(message: str, *, photos: list[tuple[str | None, P
     post_id = result.get("id")
     if not post_id:
         raise FacebookServiceError("graph_api_error", "Facebook did not return a feed post id.")
+    if len(media_fbids) != len(photos):
+        raise FacebookServiceError(
+            "graph_api_error",
+            "Facebook did not return an attachment id for every photo.",
+        )
     return str(post_id)
 
 
@@ -542,20 +571,13 @@ def post_grouped_photos_to_feed(
     *,
     photos: list[tuple[str | None, Path | None]],
 ) -> list[dict[str, str | int]]:
-    """
-    Publish photos as one or more swipeable feed grids (max 10 photos each).
-    Returns [{post_id, count}, ...] in upload order.
-    """
+    """Publish 1 to 10 photos as one grouped Page feed post. Never splits a batch."""
     if not photos:
         raise FacebookServiceError("invalid_request", "At least one photo is required.")
-
-    chunks: list[list[tuple[str | None, Path | None]]] = []
-    for start in range(0, len(photos), MAX_FEED_PHOTOS_PER_POST):
-        chunks.append(photos[start : start + MAX_FEED_PHOTOS_PER_POST])
-
-    posts: list[dict[str, str | int]] = []
-    for index, chunk in enumerate(chunks):
-        chunk_message = message if index == 0 else ""
-        post_id = post_multi_photo_feed_post(chunk_message, photos=chunk)
-        posts.append({"post_id": post_id, "count": len(chunk)})
-    return posts
+    if len(photos) > MAX_FEED_PHOTOS_PER_POST:
+        raise FacebookServiceError(
+            "invalid_request",
+            f"Select a maximum of {MAX_FEED_PHOTOS_PER_POST} photos for one grouped Facebook post.",
+        )
+    post_id = post_multi_photo_feed_post(message, photos=photos)
+    return [{"post_id": post_id, "count": len(photos)}]

@@ -362,6 +362,7 @@ def test_http_member_event_photo_schedules_watermark(db: Session, tmp_path: Path
         patch(
             "app.services.notification_events.notify_requestor_event_gallery_upload",
         ),
+        patch("app.services.fcm_push.send_to_user_async", lambda *a, **k: None),
         patch(
             "app.services.event_photo_watermark.schedule_media_watermark",
             side_effect=_capture,

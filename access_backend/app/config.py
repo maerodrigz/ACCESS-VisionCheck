@@ -171,6 +171,11 @@ class Settings(BaseSettings):
     # for MUSIQ OPQ instead of local TensorFlow (local TF remains optional fallback).
     musiq_worker_prefer_remote: bool = Field(default=True, alias="MUSIQ_WORKER_PREFER_REMOTE")
 
+    # Event photo watermark mode: "legacy" (original logo-badge overlay, no template),
+    # "v14" (V14 fixed template) or "v15" (V15 footer-only template).
+    # Unknown values fall back to legacy. Existing ready derivatives are not regenerated on change.
+    watermark_template_version: str = Field(default="legacy", alias="WATERMARK_TEMPLATE_VERSION")
+
     # Linked replacement upload (Phase 1+: schema only until enabled in later phases).
     replacement_upload_enabled: bool = Field(default=False, alias="REPLACEMENT_UPLOAD_ENABLED")
 

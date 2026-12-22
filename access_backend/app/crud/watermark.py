@@ -57,6 +57,14 @@ def _copy_builtin_asset(candidates: tuple[Path, ...], dest_name: str) -> str:
                 shutil.copy2(src, dest)
                 break
         else:
+            # Official asset not found — log a clear error so this is never silent.
+            logger.error(
+                "Official watermark asset %r was not found in any candidate path: %s. "
+                "Seeding a synthetic 64x64 placeholder. "
+                "Upload the official logo via /api/admin/watermark/logos to replace it.",
+                dest_name,
+                [str(c) for c in candidates],
+            )
             # Minimal transparent 64x64 PNG so the row is valid even without assets.
             from io import BytesIO
 
@@ -444,9 +452,29 @@ def resolve_logos_for_request(db: Session, request_id: int | None) -> list[Water
 
 
 def build_config_snapshot(
-    db: Session, *, request_id: int | None, logos: list[WatermarkLogo]
+    db: Session,
+    *,
+    request_id: int | None,
+    logos: list[WatermarkLogo],
 ) -> str:
     s = settings_payload(db)
+    # Include event-metadata fields so changed title/date/venue trigger reprocessing.
+    caption_meta: dict = {}
+    if request_id is not None:
+        try:
+            from app.models.documentation_request import DocumentationRequest
+
+            dr = db.scalar(
+                select(DocumentationRequest).where(DocumentationRequest.id == request_id)
+            )
+            if dr is not None:
+                caption_meta = {
+                    "title": dr.title or "",
+                    "event_date": dr.event_date.isoformat() if dr.event_date else None,
+                    "venue": dr.venue or None,
+                }
+        except Exception:
+            pass
     return json.dumps(
         {
             "request_id": request_id,
@@ -455,6 +483,12 @@ def build_config_snapshot(
                 {"id": l.id, "slug": l.slug, "display_name": l.display_name}
                 for l in logos
             ],
+            "caption": caption_meta,
+            "ustp_branding": {
+                "line1": "UNIVERSITY OF SCIENCE AND TECHNOLOGY",
+                "line2": "OF SOUTHERN PHILIPPINES",
+                "position": "upper_left",
+            },
         },
         separators=(",", ":"),
     )

@@ -871,7 +871,7 @@ def test_caption_long_title_no_clipping() -> None:
     assert result.size == (640, 480)
 
 
-# 13. Caption metadata included in config snapshot triggers reprocess on change
+# 13. Caption metadata is recorded only for captioned templates
 def test_caption_metadata_in_snapshot(
     db: Session, tmp_path: Path, monkeypatch
 ) -> None:
@@ -880,11 +880,20 @@ def test_caption_metadata_in_snapshot(
     req = _request(db, org)
     watermark_crud.ensure_builtin_logos(db)
     logos = watermark_crud.resolve_logos_for_request(db, req.id)
-    snapshot_json = watermark_crud.build_config_snapshot(db, request_id=req.id, logos=logos)
-    snap = json.loads(snapshot_json)
-    assert "caption" in snap
+    snap = json.loads(
+        watermark_crud.build_config_snapshot(
+            db, request_id=req.id, logos=logos, template_version="v15"
+        )
+    )
+    assert snap["template_version"] == "v15"
+    assert snap["caption"]["applied"] is True
     assert snap["caption"]["title"] == req.title
     assert snap["caption"]["event_date"] == req.event_date.isoformat()
+    assert snap["caption"]["venue"] == req.venue
+
+    legacy = json.loads(watermark_crud.build_config_snapshot(db, request_id=req.id, logos=logos))
+    assert legacy["template_version"] == "legacy"
+    assert legacy["caption"] == {"applied": False}
 
 
 # 14. compose_watermarked_photo without caption kwarg keeps backward compat
@@ -1117,16 +1126,21 @@ def test_original_unchanged_after_ustp_overlay(
 def test_snapshot_contains_ustp_branding_key(
     db: Session, tmp_path: Path, monkeypatch
 ) -> None:
-    """Config snapshot must include the ustp_branding key for equivalence checking."""
+    """USTP branding is recorded as applied only for the fixed templates that draw it."""
     monkeypatch.setattr("app.config.settings.upload_dir", str(tmp_path / "uploads"))
     org = _user(db, "ustp-o4@ex.com", role_name=RoleName.ORGANIZATION)
     req = _request(db, org)
     watermark_crud.ensure_builtin_logos(db)
     logos = watermark_crud.resolve_logos_for_request(db, req.id)
     snap = json.loads(watermark_crud.build_config_snapshot(db, request_id=req.id, logos=logos))
-    assert "ustp_branding" in snap
-    assert "UNIVERSITY OF SCIENCE AND TECHNOLOGY" in snap["ustp_branding"]["line1"]
-    assert snap["ustp_branding"]["position"] == "upper_left"
+    assert snap["ustp_branding"] == {"applied": False}
+    for version in ("v14", "v15"):
+        snap = json.loads(
+            watermark_crud.build_config_snapshot(
+                db, request_id=req.id, logos=logos, template_version=version
+            )
+        )
+        assert snap["ustp_branding"] == {"applied": True, "source": f"fixed_template_{version}"}
 
 
 def test_draw_ustp_overlay_with_real_asset() -> None:
@@ -1873,4 +1887,161 @@ def test_process_missing_template_falls_back_to_legacy(
     assert calls["ustp_overlay"] == []
     assert json.loads(media.watermark_config_snapshot)["template_version"] == "legacy"
     assert Image.open(BytesIO(_derivative(tmp_path, media))).size == (400, 300)
+
+
+# ── Snapshot comparison: ready derivatives are kept unless logos/settings change ──
+
+
+def _ready_mode_photo(
+    db: Session, tmp_path: Path, monkeypatch, mode: str, tag: str
+) -> tuple[MediaFile, str, bytes]:
+    import app.services.event_photo_watermark as svc
+
+    monkeypatch.setattr("app.config.settings.upload_dir", str(tmp_path / "uploads"))
+    monkeypatch.setattr(svc.settings, "watermark_template_version", mode)
+    media, _ = _mode_event_photo(db, tmp_path, tag)
+    process_media_watermark(db, media.id)
+    db.refresh(media)
+    assert media.watermark_status == WATERMARK_READY
+    return media, media.watermarked_file_url, _derivative(tmp_path, media)
+
+
+def _edit_event_caption(db: Session, request_id: int) -> None:
+    req = db.get(DocumentationRequest, request_id)
+    req.title = "Renamed Event"
+    req.event_date = req.event_date + timedelta(days=7)
+    req.venue = "New Venue"
+    db.commit()
+
+
+def _assert_kept(db: Session, tmp_path: Path, media: MediaFile, url: str, data: bytes, snap: str) -> None:
+    db.refresh(media)
+    assert media.watermark_status == WATERMARK_READY
+    assert media.watermarked_file_url == url
+    assert _derivative(tmp_path, media) == data
+    assert media.watermark_config_snapshot == snap
+
+
+def test_legacy_ready_photo_kept_after_event_caption_edit(
+    db: Session, tmp_path: Path, monkeypatch
+) -> None:
+    media, url, data = _ready_mode_photo(db, tmp_path, monkeypatch, "legacy", "snapleg")
+    snap = media.watermark_config_snapshot
+    _edit_event_caption(db, media.request_id)
+    calls = _spy_compositors(monkeypatch)
+
+    process_media_watermark(db, media.id, force=False)
+
+    assert calls["fixed"] == [] and calls["legacy"] == []
+    _assert_kept(db, tmp_path, media, url, data, snap)
+
+
+def test_pre_deployment_snapshot_without_template_version_is_kept(
+    db: Session, tmp_path: Path, monkeypatch
+) -> None:
+    media, url, data = _ready_mode_photo(db, tmp_path, monkeypatch, "legacy", "snappre")
+    current = json.loads(media.watermark_config_snapshot)
+    old_style = json.dumps(
+        {k: current[k] for k in ("request_id", "settings", "logos")}, separators=(",", ":")
+    )
+    media.watermark_config_snapshot = old_style
+    db.commit()
+    _edit_event_caption(db, media.request_id)
+    calls = _spy_compositors(monkeypatch)
+
+    process_media_watermark(db, media.id, force=False)
+
+    assert calls["fixed"] == [] and calls["legacy"] == []
+    _assert_kept(db, tmp_path, media, url, data, old_style)
+
+
+def test_v15_caption_change_detected_but_not_regenerated(
+    db: Session, tmp_path: Path, monkeypatch
+) -> None:
+    import app.services.event_photo_watermark as svc
+
+    media, url, data = _ready_mode_photo(db, tmp_path, monkeypatch, "v15", "snapv15")
+    snap = media.watermark_config_snapshot
+    assert json.loads(snap)["caption"]["applied"] is True
+    current = lambda: watermark_crud.caption_snapshot_metadata(db, media.request_id)  # noqa: E731
+    assert svc._caption_outdated(snap, current()) is False
+
+    _edit_event_caption(db, media.request_id)
+    assert svc._caption_outdated(snap, current()) is True
+    calls = _spy_compositors(monkeypatch)
+
+    process_media_watermark(db, media.id, force=False)
+
+    assert calls["fixed"] == [] and calls["legacy"] == []
+    _assert_kept(db, tmp_path, media, url, data, snap)
+
+    process_media_watermark(db, media.id, force=True)
+    db.refresh(media)
+    assert [c["template_version"] for c in calls["fixed"]] == ["v15"]
+    assert media.watermark_status == WATERMARK_READY
+    assert svc._caption_outdated(media.watermark_config_snapshot, current()) is False
+
+
+def test_legacy_snapshots_are_never_caption_outdated() -> None:
+    import app.services.event_photo_watermark as svc
+
+    changed = {"title": "Other", "event_date": "2030-01-01", "venue": "X"}
+    legacy = json.dumps({"template_version": "legacy", "caption": {"applied": False}})
+    assert svc._caption_outdated(legacy, changed) is False
+    assert svc._caption_outdated(json.dumps({"logos": [], "settings": {}}), changed) is False
+    assert svc._caption_outdated(None, changed) is False
+
+
+@pytest.mark.parametrize("before,after", [("legacy", "v15"), ("v15", "legacy"), ("v14", "v15")])
+def test_mode_change_alone_keeps_ready_photo(
+    db: Session, tmp_path: Path, monkeypatch, before: str, after: str
+) -> None:
+    import app.services.event_photo_watermark as svc
+
+    media, url, data = _ready_mode_photo(db, tmp_path, monkeypatch, before, f"snapmode{before}")
+    snap = media.watermark_config_snapshot
+    monkeypatch.setattr(svc.settings, "watermark_template_version", after)
+    calls = _spy_compositors(monkeypatch)
+
+    process_media_watermark(db, media.id, force=False)
+
+    assert calls["fixed"] == [] and calls["legacy"] == []
+    _assert_kept(db, tmp_path, media, url, data, snap)
+
+
+@pytest.mark.parametrize("mode", ["legacy", "v15"])
+@pytest.mark.parametrize("change", ["settings", "logo"])
+def test_logo_or_settings_change_still_regenerates(
+    db: Session, tmp_path: Path, monkeypatch, mode: str, change: str
+) -> None:
+    media, url, _ = _ready_mode_photo(db, tmp_path, monkeypatch, mode, f"snapchg{mode}{change}")
+    if change == "settings":
+        watermark_crud.update_settings(db, {"opacity": 0.5}, admin_id=None)
+    else:
+        logo = watermark_crud.resolve_logos_for_request(db, media.request_id)[0]
+        watermark_crud.update_logo(db, logo, display_name="Renamed Logo")
+    calls = _spy_compositors(monkeypatch)
+
+    process_media_watermark(db, media.id, force=False)
+    db.refresh(media)
+
+    assert len(calls["fixed"]) + len(calls["legacy"]) == 1
+    assert media.watermark_status == WATERMARK_READY
+    assert json.loads(media.watermark_config_snapshot)["template_version"] == mode
+
+
+def test_configs_equivalent_compares_only_logos_and_settings() -> None:
+    import app.services.event_photo_watermark as svc
+
+    base = {"logos": [{"id": 1}], "settings": {"opacity": 0.9}}
+    stored = json.dumps(
+        {**base, "template_version": "v15", "caption": {"applied": True, "title": "A"},
+         "ustp_branding": {"applied": True, "source": "fixed_template_v15"}}
+    )
+    desired = {**base, "template_version": "legacy", "caption": {"applied": False},
+               "ustp_branding": {"applied": False}}
+    assert svc._configs_equivalent(stored, desired) is True
+    assert svc._configs_equivalent(stored, {**desired, "settings": {"opacity": 0.5}}) is False
+    assert svc._configs_equivalent(stored, {**desired, "logos": [{"id": 2}]}) is False
+    assert svc._configs_equivalent("not json", desired) is False
 

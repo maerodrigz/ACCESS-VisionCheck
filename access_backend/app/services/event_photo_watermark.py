@@ -1101,8 +1101,12 @@ def should_watermark_media(media: MediaFile) -> bool:
     return True
 
 
-def _snapshot_dict(db: Session, *, request_id: int | None, logos: list) -> dict:
-    raw = watermark_crud.build_config_snapshot(db, request_id=request_id, logos=logos)
+def _snapshot_dict(
+    db: Session, *, request_id: int | None, logos: list, template_version: str
+) -> dict:
+    raw = watermark_crud.build_config_snapshot(
+        db, request_id=request_id, logos=logos, template_version=template_version
+    )
     try:
         return json.loads(raw)
     except json.JSONDecodeError:
@@ -1110,17 +1114,59 @@ def _snapshot_dict(db: Session, *, request_id: int | None, logos: list) -> dict:
 
 
 def _configs_equivalent(existing: str | None, desired: dict) -> bool:
+    """Whether a ready derivative may be kept on a non-forced run.
+
+    Only logos and Admin settings are compared, for every mode. Caption, USTP
+    branding and template mode changes never replace a ready derivative; only the
+    explicit Admin retry (force=True) regenerates it.
+    """
     try:
         cur = json.loads(existing or "{}")
     except json.JSONDecodeError:
         return False
-    # Compare stable watermark inputs only (ignore recovery bookkeeping).
-    return (
-        cur.get("logos") == desired.get("logos")
-        and cur.get("settings") == desired.get("settings")
-        and cur.get("caption") == desired.get("caption")
-        and cur.get("ustp_branding") == desired.get("ustp_branding")
+    return cur.get("logos") == desired.get("logos") and cur.get("settings") == desired.get(
+        "settings"
     )
+
+
+def _snapshot_template_version(snapshot: dict) -> str:
+    """Mode a snapshot was rendered with; snapshots without one are legacy."""
+    raw = str(snapshot.get("template_version") or "").strip().lower()
+    return raw if raw in _FOOTER_LAYOUTS else TEMPLATE_VERSION_LEGACY
+
+
+def _caption_outdated(existing: str | None, current_caption: dict) -> bool:
+    """True when a V14/V15 derivative shows event details that have since changed.
+
+    Informational only (never triggers regeneration). Legacy derivatives draw no
+    caption, so they are never caption-outdated.
+    """
+    try:
+        cur = json.loads(existing or "{}")
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(cur, dict) or _snapshot_template_version(cur) == TEMPLATE_VERSION_LEGACY:
+        return False
+    recorded = cur.get("caption")
+    if not isinstance(recorded, dict):
+        return False
+    recorded = {k: v for k, v in recorded.items() if k != "applied"}
+    return recorded != current_caption
+
+
+def _rendering_template_version(media_id: int) -> str:
+    """Mode that will actually render: v14/v15 when its template file exists, else legacy."""
+    template_version = active_template_version()
+    if template_version in _FOOTER_LAYOUTS:
+        if _template_path(template_version).is_file():
+            return template_version
+        logger.warning(
+            "Watermark template %s not found at %s; using legacy watermark for media_id=%s",
+            template_version,
+            _template_path(template_version),
+            media_id,
+        )
+    return TEMPLATE_VERSION_LEGACY
 
 
 def _merge_snapshot(base: dict, **extra: Any) -> str:
@@ -1186,7 +1232,11 @@ def _process_media_watermark_locked(
         return media
 
     logos = watermark_crud.resolve_logos_for_request(db, media.request_id)
-    desired = _snapshot_dict(db, request_id=media.request_id, logos=logos)
+    # Mode comes from WATERMARK_TEMPLATE_VERSION (default legacy).
+    template_version = _rendering_template_version(media_id)
+    desired = _snapshot_dict(
+        db, request_id=media.request_id, logos=logos, template_version=template_version
+    )
 
     if (
         not force
@@ -1195,6 +1245,15 @@ def _process_media_watermark_locked(
         and _configs_equivalent(media.watermark_config_snapshot, desired)
         and derivative_blob_available(media.watermarked_file_url)
     ):
+        if _caption_outdated(
+            media.watermark_config_snapshot,
+            watermark_crud.caption_snapshot_metadata(db, media.request_id),
+        ):
+            logger.info(
+                "Watermark caption for media_id=%s predates event detail changes; "
+                "kept until an Admin retries",
+                media_id,
+            )
         logger.info("Watermark already ready for media_id=%s; skip regenerate", media_id)
         return media
 
@@ -1235,12 +1294,10 @@ def _process_media_watermark_locked(
         return media
 
     try:
-        # Mode comes from WATERMARK_TEMPLATE_VERSION (default legacy).
         # v14/v15: fixed template with captions and dynamic WatermarkLogo badges.
         # legacy (or a missing template file): original logo-badge overlay only,
         # no caption strip and no USTP panel.
-        template_version = active_template_version()
-        if template_version in _FOOTER_LAYOUTS and _template_path(template_version).is_file():
+        if template_version in _FOOTER_LAYOUTS:
             wm_bytes = compose_fixed_template_watermark(
                 photo_bytes,
                 logo_images,       # dynamic org logos from DB
@@ -1248,14 +1305,6 @@ def _process_media_watermark_locked(
                 template_version=template_version,
             )
         else:
-            if template_version != TEMPLATE_VERSION_LEGACY:
-                logger.warning(
-                    "Watermark template %s not found at %s; using legacy watermark for media_id=%s",
-                    template_version,
-                    _template_path(template_version),
-                    media_id,
-                )
-            template_version = TEMPLATE_VERSION_LEGACY
             wm_bytes = compose_watermarked_photo(
                 photo_bytes,
                 logo_images,

@@ -451,30 +451,48 @@ def resolve_logos_for_request(db: Session, request_id: int | None) -> list[Water
     return out
 
 
+CAPTIONED_TEMPLATE_VERSIONS = ("v14", "v15")
+
+
+def caption_snapshot_metadata(db: Session, request_id: int | None) -> dict:
+    """Event title/date/venue as rendered in fixed-template captions ({} when unknown)."""
+    if request_id is None:
+        return {}
+    try:
+        from app.models.documentation_request import DocumentationRequest
+
+        dr = db.scalar(select(DocumentationRequest).where(DocumentationRequest.id == request_id))
+    except Exception:
+        return {}
+    if dr is None:
+        return {}
+    return {
+        "title": dr.title or "",
+        "event_date": dr.event_date.isoformat() if dr.event_date else None,
+        "venue": dr.venue or None,
+    }
+
+
 def build_config_snapshot(
     db: Session,
     *,
     request_id: int | None,
     logos: list[WatermarkLogo],
+    template_version: str = "legacy",
 ) -> str:
-    s = settings_payload(db)
-    # Include event-metadata fields so changed title/date/venue trigger reprocessing.
-    caption_meta: dict = {}
-    if request_id is not None:
-        try:
-            from app.models.documentation_request import DocumentationRequest
+    """Record the inputs of one watermark render.
 
-            dr = db.scalar(
-                select(DocumentationRequest).where(DocumentationRequest.id == request_id)
-            )
-            if dr is not None:
-                caption_meta = {
-                    "title": dr.title or "",
-                    "event_date": dr.event_date.isoformat() if dr.event_date else None,
-                    "venue": dr.venue or None,
-                }
-        except Exception:
-            pass
+    Caption and USTP branding are recorded only for the fixed templates that draw
+    them; legacy renders store ``{"applied": false}`` for both. The caption is
+    informational: changing event details never regenerates a ready derivative.
+    """
+    s = settings_payload(db)
+    if template_version in CAPTIONED_TEMPLATE_VERSIONS:
+        caption = {"applied": True, **caption_snapshot_metadata(db, request_id)}
+        ustp_branding = {"applied": True, "source": f"fixed_template_{template_version}"}
+    else:
+        caption = {"applied": False}
+        ustp_branding = {"applied": False}
     return json.dumps(
         {
             "request_id": request_id,
@@ -483,12 +501,9 @@ def build_config_snapshot(
                 {"id": l.id, "slug": l.slug, "display_name": l.display_name}
                 for l in logos
             ],
-            "caption": caption_meta,
-            "ustp_branding": {
-                "line1": "UNIVERSITY OF SCIENCE AND TECHNOLOGY",
-                "line2": "OF SOUTHERN PHILIPPINES",
-                "position": "upper_left",
-            },
+            "template_version": template_version,
+            "caption": caption,
+            "ustp_branding": ustp_branding,
         },
         separators=(",", ":"),
     )
